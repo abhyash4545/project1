@@ -1,0 +1,91 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Outfit", "Noto Sans Devanagari", system-ui, sans-serif;
+  --font-sans: "DM Sans", "Noto Sans Devanagari", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: #f4f6fa;
+    color: #0f294a;
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  html.dark {
+    background-color: #07111e;
+    color: #f1f5f9;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.civic-surface {
+  background: #ffffff;
+  border: 1px solid rgba(15, 41, 74, 0.11);
+  box-shadow: 0 12px 32px -18px rgba(15, 41, 74, 0.14);
+}
+
+.dark .civic-surface {
+  background: linear-gradient(155deg, rgba(16, 33, 58, 0.94) 0%, rgba(10, 22, 40, 0.97) 100%);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  box-shadow: 0 20px 44px -22px rgba(0, 0, 0, 0.72), inset 0 1px 0 0 rgba(255, 255, 255, 0.05);
+}
+
+.civic-surface-hover {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.civic-surface-hover:hover {
+  transform: translateY(-2px);
+  border-color: rgba(234, 88, 12, 0.35);
+  box-shadow: 0 18px 36px -18px rgba(15, 41, 74, 0.22);
+}
+
+.dark .civic-surface-hover:hover {
+  border-color: rgba(245, 158, 11, 0.4);
+  box-shadow: 0 22px 48px -20px rgba(15, 41, 74, 0.55), inset 0 1px 0 0 rgba(255, 255, 255, 0.09);
+}
+
+.chat-bubble-in {
+  background: #f1f5f9;
+  border: 1px solid rgba(15, 41, 74, 0.1);
+}
+
+.dark .chat-bubble-in {
+  background: #112540;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.chat-bubble-out {
+  background: #eef7f1;
+  border: 1px solid rgba(21, 128, 61, 0.22);
+}
+
+.dark .chat-bubble-out {
+  background: #123328;
+  border: 1px solid rgba(52, 211, 153, 0.25);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

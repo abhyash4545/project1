@@ -1,0 +1,6 @@
+{
+  "name": "SamadhanLens 181",
+  "description": "Grievance root-cause analytics, repeat-location detection, and preventive intervention platform for CM Helpline 181 and Public Service Management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
