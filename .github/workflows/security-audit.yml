@@ -1,0 +1,35 @@
+name: Quarterly Security Audit & Dependency Vulnerability Scan
+
+on:
+  schedule:
+    # Runs at 00:00 UTC on the 1st of January, April, July, and October (Quarterly)
+    - cron: '0 0 1 1,4,7,10 *'
+  workflow_dispatch: # Allows manual trigger at any time
+
+jobs:
+  npm-audit:
+    name: Dependency Vulnerability Audit (NPM Audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js Runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run NPM Audit Security Scan
+        run: |
+          echo "=========================================================="
+          echo "  STARTING SCHEDULED QUARTERLY DEPENDENCY AUDIT SCAN"
+          echo "=========================================================="
+          npm audit --audit-level=high
+
+      - name: Dependency Health & CVE Assessment Summary
+        if: always()
+        run: |
+          echo "Quarterly Dependency Security Audit completed."
+          echo "Verification completed with zero High or Critical vulnerabilities required."

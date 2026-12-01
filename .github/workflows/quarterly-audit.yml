@@ -1,0 +1,32 @@
+name: Quarterly Dependency Vulnerability Audit
+
+on:
+  schedule:
+    # Run at 00:00 UTC on the 1st of January, April, July, and October (Quarterly)
+    - cron: '0 0 1 1,4,7,10 *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit-dependencies:
+    name: Quarterly npm Security Audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - name: Install Dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Run Security Audit Scan
+        run: npm run audit:ci

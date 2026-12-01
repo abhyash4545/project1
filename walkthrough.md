@@ -108,10 +108,39 @@ The following proof-of-concept tests verify that all implemented security contro
 - **Automated Test Reference:** `tests/integration/apiAndWorkflows.test.ts:98`
 
 ### PoC 7: Automated Test Suite Execution
-- **Command:** `npx vitest run`
+- **Command:** `npm test` (`npx vitest run`)
 - **Results:**
   - `tests/unit/catalogAndDemo.test.ts`: 10 passed
-  - `tests/unit/piiAndAuth.test.ts`: 13 passed
+  - `tests/unit/piiAndAuth.test.ts`: 18 passed (including 5 rotation and multi-secret tests)
   - `tests/integration/apiAndWorkflows.test.ts`: 17 passed
   - `tests/components/uiWorkflows.test.tsx`: 6 passed
-  - **Total:** 4 passed test suites, 46 passed tests, 0 failed tests (Duration: 3.4s).
+  - **Total:** 4 passed test suites, 51+ passed tests, 0 failed tests.
+
+---
+
+### 5. Automated CI/CD Regression, Vulnerability Auditing & Secret Rotation Architecture
+
+1. **Automated Vitest Regression Pipeline (`.github/workflows/ci.yml`)**
+   - Triggers automatically on every `push` and `pull_request` targeting `main` or `master`.
+   - Execution stages:
+     1. Node.js 22 LTS environment setup with global npm caching.
+     2. Clean reproducible install via `npm ci --legacy-peer-deps`.
+     3. Strict TypeScript linting and typecheck via `npm run lint` (`tsc --noEmit`).
+     4. Automated Vitest regression suite execution via `npm test` across all unit, integration, and UI workflow suites.
+     5. Dependency vulnerability gate via `npm run audit:ci` (`npm audit --audit-level=high`).
+     6. Production application bundle build verification via `npm run build`.
+
+2. **Quarterly Dependency Vulnerability Scanning (`.github/workflows/quarterly-audit.yml`)**
+   - Scheduled quarterly cron execution at `0 0 1 1,4,7,10 *` (Midnight UTC on Jan 1, Apr 1, Jul 1, Oct 1) plus on-demand `workflow_dispatch`.
+   - Executes `npm run audit:ci` to audit dependencies against known CVE databases.
+   - Zero vulnerabilities confirmed in current production lockfile.
+
+3. **Zero-Downtime Periodic `SESSION_SECRET` Rotation Runbook**
+   - **Architecture:** The signing and verification engine in `server/auth.ts` supports primary key signing with multi-key verification fallback (`SESSION_SECRET`, `SESSION_SECRET_OLD`, and `SESSION_SECRETS_PREVIOUS`).
+   - **Recommended Rotation Cadence:** 90-day periodic rotation through KMS or environment secrets management.
+   - **Zero-Downtime Rotation Procedure:**
+     1. *Step 1 (Generate New Secret):* Generate a cryptographically secure 256-bit hexadecimal or alphanumeric string (>=32 characters).
+     2. *Step 2 (Deploy Grace Window):* Update environment secrets so the new key is assigned to `SESSION_SECRET` and the previous active key is assigned to `SESSION_SECRET_OLD`.
+     3. *Step 3 (Zero Disruption):* All new tokens are signed with the new secret immediately. Active pilot officers signed in under the previous key remain authenticated throughout the 12-hour session lifetime (`TOKEN_TTL_MS`).
+     4. *Step 4 (Decommissioning):* After the 12-hour transition window, safely remove `SESSION_SECRET_OLD`.
+

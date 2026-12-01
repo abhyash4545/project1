@@ -17,10 +17,45 @@ export interface AuthenticatedRequest extends Request {
   authToken?: string;
 }
 
-const RUNTIME_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
-    ? process.env.SESSION_SECRET
-    : crypto.randomBytes(32).toString('hex');
+const DEFAULT_EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
+
+export function getPrimarySessionSecret(): string {
+  const envVal = process.env.SESSION_SECRET?.trim();
+  if (envVal) {
+    const primary = envVal.split(',')[0].trim();
+    if (primary.length >= 16) return primary;
+  }
+  return DEFAULT_EPHEMERAL_SECRET;
+}
+
+export function getVerificationSessionSecrets(): string[] {
+  const secrets: string[] = [];
+  const primary = getPrimarySessionSecret();
+  secrets.push(primary);
+
+  const envVal = process.env.SESSION_SECRET?.trim();
+  if (envVal && envVal.includes(',')) {
+    const parts = envVal.split(',').map((s) => s.trim()).filter((s) => s.length >= 16);
+    for (const s of parts) {
+      if (!secrets.includes(s)) secrets.push(s);
+    }
+  }
+
+  const oldSecret = process.env.SESSION_SECRET_OLD?.trim();
+  if (oldSecret && oldSecret.length >= 16 && !secrets.includes(oldSecret)) {
+    secrets.push(oldSecret);
+  }
+
+  const prevList = process.env.SESSION_SECRETS_PREVIOUS?.trim();
+  if (prevList) {
+    const parts = prevList.split(',').map((s) => s.trim()).filter((s) => s.length >= 16);
+    for (const s of parts) {
+      if (!secrets.includes(s)) secrets.push(s);
+    }
+  }
+
+  return secrets;
+}
 
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 
@@ -86,14 +121,15 @@ function base64UrlDecode(input: string): string {
   return Buffer.from(input, 'base64url').toString('utf8');
 }
 
-export function signSessionToken(user: SessionUser): string {
+export function signSessionToken(user: SessionUser, customSecret?: string): string {
   const payload: TokenPayload = {
     ...user,
     exp: Date.now() + TOKEN_TTL_MS,
   };
   const encodedPayload = base64UrlEncode(JSON.stringify(payload));
+  const secret = customSecret ?? getPrimarySessionSecret();
   const signature = crypto
-    .createHmac('sha256', RUNTIME_SECRET)
+    .createHmac('sha256', secret)
     .update(encodedPayload)
     .digest('base64url');
   return `${encodedPayload}.${signature}`;
@@ -106,14 +142,23 @@ export function verifySessionToken(token: string): SessionUser | null {
   const [encodedPayload, signature] = parts;
   if (!encodedPayload || !signature) return null;
 
-  const expectedSig = crypto
-    .createHmac('sha256', RUNTIME_SECRET)
-    .update(encodedPayload)
-    .digest('base64url');
-
   const sigBuf = Buffer.from(signature);
-  const expBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+  const candidateSecrets = getVerificationSessionSecrets();
+
+  let valid = false;
+  for (const secret of candidateSecrets) {
+    const expectedSig = crypto
+      .createHmac('sha256', secret)
+      .update(encodedPayload)
+      .digest('base64url');
+    const expBuf = Buffer.from(expectedSig);
+    if (sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf)) {
+      valid = true;
+      break;
+    }
+  }
+
+  if (!valid) {
     return null;
   }
 

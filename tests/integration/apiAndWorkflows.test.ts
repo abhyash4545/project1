@@ -259,6 +259,43 @@ describe('SamadhanLens 181 End-to-End API & Security Integration Tests', () => {
       });
       expect(check2.status).toBe(401);
     });
+
+    it('enforces RBAC and executes cryptographic secret rotation via /auth/rotate-secret', async () => {
+      // 1. Unauthenticated request to /auth/secret-status must fail (401)
+      const unauthCheck = await fetch(`${baseUrl}/api/auth/secret-status`);
+      expect(unauthCheck.status).toBe(401);
+
+      // 2. Analyst request to /auth/secret-status must fail (403)
+      const analystCheck = await fetch(`${baseUrl}/api/auth/secret-status`, {
+        headers: { Authorization: `Bearer ${analystToken}` },
+      });
+      expect(analystCheck.status).toBe(403);
+
+      // 3. PSMD Admin can check secret status
+      const adminCheck = await fetch(`${baseUrl}/api/auth/secret-status`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      expect(adminCheck.status).toBe(200);
+      const statusJson = await adminCheck.json();
+      expect(statusJson.policy.algorithm).toBe('HMAC-SHA256');
+      expect(statusJson.policy.zeroDowntimeFallback).toBe(true);
+
+      // 4. PSMD Admin triggers secret rotation
+      const rotateRes = await fetch(`${baseUrl}/api/auth/rotate-secret`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      expect(rotateRes.status).toBe(200);
+      const rotateJson = await rotateRes.json();
+      expect(rotateJson.ok).toBe(true);
+      expect(rotateJson.oldSecretPromoted).toBe(true);
+
+      // 5. Existing admin token signed prior to rotation must still work seamlessly (zero downtime)
+      const postRotationAdminCheck = await fetch(`${baseUrl}/api/users`, {
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      expect(postRotationAdminCheck.status).toBe(200);
+    });
   });
 
   describe('Citizen Grievance Registration, PII Masking & Tracking Workflow', () => {

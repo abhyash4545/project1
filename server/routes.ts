@@ -4,10 +4,12 @@ import { z } from 'zod';
 import {
   attachUserIfPresent,
   constantTimeEqualsSecret,
+  getSecretRotationStatus,
   hashPassword,
   requireAuth,
   requireRole,
   revokeSessionToken,
+  rotateSessionSecret,
   signSessionToken,
   verifyPassword,
   type AuthenticatedRequest,
@@ -383,6 +385,33 @@ apiRouter.post('/auth/logout', (req: AuthenticatedRequest, res) => {
     });
   }
   res.json({ ok: true });
+});
+
+apiRouter.get('/auth/secret-status', requireAuth, requireRole(['psmd_admin']), (_req, res) => {
+  res.json({
+    status: getSecretRotationStatus(),
+    policy: {
+      algorithm: 'HMAC-SHA256',
+      recommendedRotationIntervalDays: 90,
+      zeroDowntimeFallback: true,
+      tokenTtlHours: 12,
+    },
+  });
+});
+
+apiRouter.post('/auth/rotate-secret', requireAuth, requireRole(['psmd_admin']), (req: AuthenticatedRequest, res) => {
+  const result = rotateSessionSecret();
+  writeAuditLog({
+    eventType: 'auth_event',
+    actor: req.user?.email || 'psmd_admin',
+    summary: 'Session signing secret rotated with zero-downtime grace period. Active key renewed.',
+  });
+  res.json({
+    ok: true,
+    message:
+      'Session secret rotated successfully. Existing active tokens remain valid under previous key during rotation grace period.',
+    ...result,
+  });
 });
 
 apiRouter.get('/users', requireAuth, requireRole(['psmd_admin']), (_req, res) => {

@@ -19,10 +19,6 @@ import {
 import { apiFetch, ApiError } from '../lib/api';
 import type { CitizenGrievanceRecord, OverviewResponse, SessionUser } from '../types';
 
-const PilotSpatial3D = lazy(() =>
-  import('../components/PilotSpatial3D').then((m) => ({ default: m.PilotSpatial3D })),
-);
-
 interface OverviewPageProps {
   data: OverviewResponse | null;
   loading: boolean;
@@ -416,10 +412,10 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
             <Layers className="h-4 w-4 text-[#15803D] dark:text-emerald-400" aria-hidden="true" />
             <div>
               <h2 className="font-display text-lg font-bold text-[#0F294A] dark:text-white">
-                SamadhanLens 181 — Preventive Root-Cause &amp; 3D Pilot Analytics
+                SamadhanLens 181 — Preventive Root-Cause &amp; Pilot Analytics
               </h2>
               <p className="text-xs text-slate-600 dark:text-slate-300">
-                Live SQLite PHE 4-district pilot clusters, 3D spatial topology, and officer intervention tracking
+                Live SQLite PHE 4-district pilot clusters, preventive root-cause analytics, and officer intervention tracking
               </p>
             </div>
           </div>
@@ -458,20 +454,6 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           </div>
         ) : (
           <>
-            <Suspense
-              fallback={
-                <div className="h-[340px] animate-pulse rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900/40" />
-              }
-            >
-              <PilotSpatial3D
-                clusters={data.topClusters}
-                selectedDistrict={selectedDistrict}
-                onSelectDistrict={onSelectDistrict}
-                onSelectCluster={onSelectCluster}
-                heightClass="h-[340px]"
-              />
-            </Suspense>
-
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div className="civic-surface civic-surface-hover rounded-2xl p-5">
                 <div className="text-xs font-medium text-slate-500 dark:text-slate-400">Repeat &amp; Reopened Rate</div>

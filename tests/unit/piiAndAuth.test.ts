@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import {
   constantTimeEqualsSecret,
+  getPrimarySessionSecret,
+  getVerificationSessionSecrets,
   hashPassword,
   revokeSessionToken,
   signSessionToken,
@@ -151,3 +153,107 @@ describe('Authentication & Cryptographic Tokens', () => {
     expect(constantTimeEqualsSecret(secret, secret + 'X')).toBe(false);
   });
 });
+
+describe('SESSION_SECRET Rotation & Multi-Secret Verification', () => {
+  const originalEnv = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...originalEnv };
+  });
+
+  const testUser: SessionUser = {
+    id: 'USR-ROT-1',
+    email: 'rot.officer@mp.gov.in',
+    name: 'Rotation Officer',
+    role: 'district_officer',
+    department: 'PHE',
+    district: 'Sehore',
+  };
+
+  it('signs with the primary secret and verifies candidate secrets list', () => {
+    process.env.SESSION_SECRET = 'primary-secret-key-32-chars-long-123456';
+    delete process.env.SESSION_SECRET_OLD;
+    delete process.env.SESSION_SECRETS_PREVIOUS;
+
+    expect(getPrimarySessionSecret()).toBe('primary-secret-key-32-chars-long-123456');
+    expect(getVerificationSessionSecrets()).toEqual(['primary-secret-key-32-chars-long-123456']);
+
+    const token = signSessionToken(testUser);
+    const verified = verifySessionToken(token);
+    expect(verified?.id).toBe(testUser.id);
+  });
+
+  it('allows active sessions signed with old secret during rotation window (SESSION_SECRET_OLD)', () => {
+    const oldSecret = 'old-secret-key-32-chars-long-abcdef';
+    const newSecret = 'new-secret-key-32-chars-long-fedcba';
+
+    // Officer signed in under the old secret
+    const existingToken = signSessionToken(testUser, oldSecret);
+
+    // Platform rotates secret: new secret is primary, old secret is in SESSION_SECRET_OLD
+    process.env.SESSION_SECRET = newSecret;
+    process.env.SESSION_SECRET_OLD = oldSecret;
+
+    expect(getPrimarySessionSecret()).toBe(newSecret);
+    expect(getVerificationSessionSecrets()).toContain(oldSecret);
+
+    // Existing session remains valid without user disruption
+    const verifiedOld = verifySessionToken(existingToken);
+    expect(verifiedOld).not.toBeNull();
+    expect(verifiedOld?.email).toBe(testUser.email);
+
+    // Newly issued tokens sign with new secret
+    const newToken = signSessionToken(testUser);
+    const verifiedNew = verifySessionToken(newToken);
+    expect(verifiedNew).not.toBeNull();
+  });
+
+  it('supports comma-delimited secret lists in SESSION_SECRET and SESSION_SECRETS_PREVIOUS', () => {
+    const secret1 = 'rot-secret-primary-32-chars-alpha123';
+    const secret2 = 'rot-secret-secondary-32-chars-beta45';
+    const secret3 = 'rot-secret-previous-32-chars-gamma67';
+
+    process.env.SESSION_SECRET = `${secret1},${secret2}`;
+    process.env.SESSION_SECRETS_PREVIOUS = secret3;
+
+    expect(getPrimarySessionSecret()).toBe(secret1);
+    const secrets = getVerificationSessionSecrets();
+    expect(secrets).toContain(secret1);
+    expect(secrets).toContain(secret2);
+    expect(secrets).toContain(secret3);
+
+    const tokenFromSecret2 = signSessionToken(testUser, secret2);
+    const tokenFromSecret3 = signSessionToken(testUser, secret3);
+
+    expect(verifySessionToken(tokenFromSecret2)).not.toBeNull();
+    expect(verifySessionToken(tokenFromSecret3)).not.toBeNull();
+  });
+
+  it('rejects tokens signed with retired or revoked secrets once dropped from environment', () => {
+    const retiredSecret = 'retired-secret-key-32-chars-unlisted';
+    const currentSecret = 'active-current-secret-32-chars-active';
+
+    const orphanedToken = signSessionToken(testUser, retiredSecret);
+
+    process.env.SESSION_SECRET = currentSecret;
+    delete process.env.SESSION_SECRET_OLD;
+    delete process.env.SESSION_SECRETS_PREVIOUS;
+
+    expect(verifySessionToken(orphanedToken)).toBeNull();
+  });
+
+  it('enforces token revocation even for tokens signed with fallback rotation secret', () => {
+    const oldSecret = 'old-secret-key-32-chars-fallback';
+    const newSecret = 'new-secret-key-32-chars-primary1';
+
+    process.env.SESSION_SECRET = newSecret;
+    process.env.SESSION_SECRET_OLD = oldSecret;
+
+    const token = signSessionToken(testUser, oldSecret);
+    expect(verifySessionToken(token)).not.toBeNull();
+
+    revokeSessionToken(token);
+    expect(verifySessionToken(token)).toBeNull();
+  });
+});
+
