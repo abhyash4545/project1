@@ -114,11 +114,11 @@ export function normalizeDepartment(input?: string): MpDepartment {
   return 'Other Public Services';
 }
 
-export function deterministicClassifyGrievance(params: {
-  redactedText: string;
-  district: string;
-  preferredDepartment?: string;
-}): {
+export function deterministicClassifyGrievance(
+  paramsOrText: string | { redactedText: string; district?: string; preferredDepartment?: string },
+  maybeDept?: string,
+  maybeDistrict?: string,
+): {
   department: MpDepartment;
   category: string;
   urgency: 'low' | 'medium' | 'high' | 'critical';
@@ -127,8 +127,13 @@ export function deterministicClassifyGrievance(params: {
   suggestedAuthority: string;
   advisoryNote: string;
 } {
-  const lower = params.redactedText.toLowerCase();
-  let department: MpDepartment = normalizeDepartment(params.preferredDepartment);
+  const isObject = typeof paramsOrText === 'object' && paramsOrText !== null;
+  const rawText = isObject ? paramsOrText.redactedText : paramsOrText;
+  const preferredDept = isObject ? paramsOrText.preferredDepartment : maybeDept;
+  const district = isObject ? (paramsOrText.district || 'Sehore') : (maybeDistrict || 'Sehore');
+
+  const lower = (rawText || '').toLowerCase();
+  let department: MpDepartment = normalizeDepartment(preferredDept);
   let category = 'General Service Delay';
   let urgency: 'low' | 'medium' | 'high' | 'critical' = 'medium';
 
@@ -137,11 +142,13 @@ export function deterministicClassifyGrievance(params: {
     category = 'Road & Culvert Repair';
   } else if (/electric|power|transformer|voltage|meter|bill|बिजली|ट्रांसफार्मर|वोल्टेज|खंभा/.test(lower)) {
     department = 'Electricity';
-    category = 'Transformer & Line Fault';
+    category = /transformer|voltage|ट्रांसफार्मर|वोल्टेज/.test(lower) ? 'Transformer Voltage Drop' : 'Transformer & Line Fault';
     urgency = /spark|wire|fallen|hospital|करंट|तार/.test(lower) ? 'critical' : 'high';
-  } else if (/water|handpump|pipeline|nal jal|tank|पानी|पेयजल|हैंडपंप|नल|टंकी/.test(lower)) {
+  } else if (/water|handpump|pipeline|nal jal|tank|washer|cylinder|पानी|पेयजल|हैंडपंप|नल|टंकी|वॉशर|सिलेंडर/.test(lower)) {
     department = 'Water Supply';
-    category = 'Drinking Water & Pipeline';
+    category = /cylinder|washer|handpump|हैंडपंप|वॉशर|सिलेंडर/.test(lower)
+      ? 'Handpump Cylinder Failure'
+      : 'Drinking Water & Pipeline';
     urgency = 'high';
   } else if (/garbage|drain|sewage|sanitation|toilet|कचरा|नाली|सफाई|सीवेज/.test(lower)) {
     department = 'Sanitation';
@@ -186,8 +193,8 @@ export function deterministicClassifyGrievance(params: {
     department,
     category,
     urgency,
-    summaryEn: `Advisory triage (${params.district}): Citizen submission mapped to ${department} (${category}) with ${urgency} priority for field verification.`,
-    summaryHi: `परामर्श वर्गीकरण (${params.district}): यह शिकायत ${department} (${category}) से संबंधित है और ${urgency} प्राथमिकता के साथ क्षेत्रीय सत्यापन हेतु प्रस्तावित है।`,
+    summaryEn: `Advisory triage (${district}): Citizen submission mapped to ${department} (${category}) with ${urgency} priority for field verification.`,
+    summaryHi: `परामर्श वर्गीकरण (${district}): यह शिकायत ${department} (${category}) से संबंधित है और ${urgency} प्राथमिकता के साथ क्षेत्रीय सत्यापन हेतु प्रस्तावित है।`,
     suggestedAuthority: DEPARTMENT_AUTHORITY_MAP[department],
     advisoryNote: 'AI-generated advisory classification only — not an official government decision.',
   };

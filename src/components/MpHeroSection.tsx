@@ -31,6 +31,9 @@ export const MpHeroSection: React.FC<MpHeroSectionProps> = ({
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
 
   const handleMouseMove = (e: React.MouseEvent<HTMLElement>) => {
+    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
     const rect = e.currentTarget.getBoundingClientRect();
     const nx = ((e.clientX - rect.left) / Math.max(rect.width, 1) - 0.5) * 2;
     const ny = ((e.clientY - rect.top) / Math.max(rect.height, 1) - 0.5) * 2;
@@ -169,6 +172,9 @@ export const MpHeroSection: React.FC<MpHeroSectionProps> = ({
               <img
                 src="/src/assets/images/mp_vidhan_sabha_hero_1796070107420.jpg"
                 alt="Indira Gandhi Vidhan Bhavan — Madhya Pradesh Vidhan Sabha building in Bhopal"
+                loading="eager"
+                decoding="async"
+                fetchPriority="high"
                 className="h-44 w-full object-cover sm:h-48"
               />
               <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#071528]/95 via-[#071528]/60 to-transparent px-3.5 py-2.5">

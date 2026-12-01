@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Plus, TrendingDown } from 'lucide-react';
 import { AnimatedCounter } from '../components/AnimatedCounter';
+import { getDefaultDueDate, PILOT_DISTRICT_BLOCKS } from '../data/mpDistricts';
 import { apiFetch, ApiError } from '../lib/api';
 import type { InterventionRecord, RootCauseCluster, SessionUser } from '../types';
 
@@ -10,13 +11,6 @@ interface InterventionsPageProps {
   onRequireAuth: () => void;
   onDataMutated: () => void;
 }
-
-const DISTRICT_BLOCKS: Record<string, string[]> = {
-  Sehore: ['Nasrullaganj', 'Ichhawar', 'Ashta', 'Budhni'],
-  Vidisha: ['Basoda', 'Sironj', 'Gyaraspur', 'Kurwai'],
-  Raisen: ['Goharganj', 'Bareli', 'Begamganj', 'Udaipura'],
-  'Bhopal Rural': ['Berasia', 'Phanda'],
-};
 
 export const InterventionsPage: React.FC<InterventionsPageProps> = ({
   selectedDistrict,
@@ -38,13 +32,25 @@ export const InterventionsPage: React.FC<InterventionsPageProps> = ({
   const [block, setBlock] = useState('Nasrullaganj');
   const [title, setTitle] = useState('');
   const [ownerName, setOwnerName] = useState('');
-  const [dueDate, setDueDate] = useState('2026-12-22');
+  const [dueDate, setDueDate] = useState(() => getDefaultDueDate(14));
   const [actionPlan, setActionPlan] = useState('');
   const [creating, setCreating] = useState(false);
 
   const canWrite = Boolean(user && user.id !== 'DEMO-GUEST');
 
-  const loadData = async () => {
+  const loadClusters = async () => {
+    try {
+      const clRes = await apiFetch<{ clusters: RootCauseCluster[] }>('/clusters');
+      setClusters(clRes.clusters);
+      if (!clusterId && clRes.clusters.length > 0) {
+        setClusterId(clRes.clusters[0].id);
+      }
+    } catch {
+      // Cluster dropdown failure surfaces when loading interventions or creating one
+    }
+  };
+
+  const loadInterventions = async () => {
     setLoading(true);
     setError(null);
     try {
@@ -52,19 +58,13 @@ export const InterventionsPage: React.FC<InterventionsPageProps> = ({
       if (selectedDistrict !== 'ALL') params.set('district', selectedDistrict);
       if (statusFilter !== 'ALL') params.set('status', statusFilter);
 
-      const [intRes, clRes] = await Promise.all([
-        apiFetch<{ interventions: InterventionRecord[]; summary: { total: number; closed: number; closureRatePct: number } }>(
-          `/interventions?${params.toString()}`,
-        ),
-        apiFetch<{ clusters: RootCauseCluster[] }>('/clusters'),
-      ]);
+      const intRes = await apiFetch<{
+        interventions: InterventionRecord[];
+        summary: { total: number; closed: number; closureRatePct: number };
+      }>(`/interventions?${params.toString()}`);
 
       setInterventions(intRes.interventions);
       setSummary(intRes.summary);
-      setClusters(clRes.clusters);
-      if (!clusterId && clRes.clusters.length > 0) {
-        setClusterId(clRes.clusters[0].id);
-      }
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to load preventive interventions.');
     } finally {
@@ -73,7 +73,11 @@ export const InterventionsPage: React.FC<InterventionsPageProps> = ({
   };
 
   useEffect(() => {
-    void loadData();
+    void loadClusters();
+  }, []);
+
+  useEffect(() => {
+    void loadInterventions();
   }, [selectedDistrict, statusFilter]);
 
   const handleStatusChange = async (
@@ -92,7 +96,7 @@ export const InterventionsPage: React.FC<InterventionsPageProps> = ({
         method: 'PATCH',
         body: JSON.stringify({ status, currentRepeatRate }),
       });
-      await loadData();
+      await loadInterventions();
       onDataMutated();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Failed to update intervention.');
@@ -126,7 +130,7 @@ export const InterventionsPage: React.FC<InterventionsPageProps> = ({
       setTitle('');
       setOwnerName('');
       setActionPlan('');
-      await loadData();
+      await loadInterventions();
       onDataMutated();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to create preventive intervention.');
@@ -158,11 +162,12 @@ export const InterventionsPage: React.FC<InterventionsPageProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-[#06110e] p-1">
+          <div className="flex items-center gap-1 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-[#06110e] p-1" role="group" aria-label="Filter interventions by status">
             {(['ALL', 'planned', 'in_progress', 'completed', 'verified'] as const).map((st) => (
               <button
                 key={st}
                 type="button"
+                aria-pressed={statusFilter === st}
                 onClick={() => setStatusFilter(st)}
                 className={`rounded-lg px-2.5 py-1 text-xs font-medium capitalize transition-colors whitespace-nowrap shrink-0 ${
                   statusFilter === st
@@ -236,11 +241,11 @@ export const InterventionsPage: React.FC<InterventionsPageProps> = ({
                 value={district}
                 onChange={(e) => {
                   setDistrict(e.target.value);
-                  setBlock((DISTRICT_BLOCKS[e.target.value] ?? [])[0] ?? '');
+                  setBlock((PILOT_DISTRICT_BLOCKS[e.target.value] ?? [])[0] ?? '');
                 }}
-                className="w-full rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500 focus:outline-none"
               >
-                {Object.keys(DISTRICT_BLOCKS).map((d) => (
+                {Object.keys(PILOT_DISTRICT_BLOCKS).map((d) => (
                   <option key={d} value={d}>
                     {d}
                   </option>
@@ -256,9 +261,9 @@ export const InterventionsPage: React.FC<InterventionsPageProps> = ({
                 id="int-block"
                 value={block}
                 onChange={(e) => setBlock(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500 focus:outline-none"
               >
-                {(DISTRICT_BLOCKS[district] ?? []).map((b) => (
+                {(PILOT_DISTRICT_BLOCKS[district] ?? []).map((b) => (
                   <option key={b} value={b}>
                     {b}
                   </option>

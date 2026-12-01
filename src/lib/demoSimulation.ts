@@ -90,7 +90,15 @@ export function runDemoGrievanceAnalysis(params: {
       'Simulated Demo Analysis: Voltage instability / single-phasing burnout indicates cross-department PHE–Power Discom coordination dependency.';
     summaryHi =
       'डेमो सिमुलेशन विश्लेषण: कम वोल्टेज और मोटर जलने का यह मामला पीएचई एवं विद्युत विभाग के संयुक्त समन्वय से जुड़ा है।';
-  } else if (lower.includes('pressure') || lower.includes('nal jal') || lower.includes('valve') || lower.includes('टंकी') || lower.includes('वाल्व')) {
+  } else if (
+    lower.includes('pressure') ||
+    lower.includes('nal jal') ||
+    lower.includes('नल जल') ||
+    lower.includes('नल-जल') ||
+    lower.includes('valve') ||
+    lower.includes('टंकी') ||
+    lower.includes('वाल्व')
+  ) {
     matchedClusterId = 'RC-PHE-002';
     category = 'Nal Jal Pipeline';
     subcategory = 'Tail-End Zero Pressure';

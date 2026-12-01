@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
   FileText,
@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   Send,
 } from 'lucide-react';
+import { PILOT_DISTRICT_BLOCKS } from '../data/mpDistricts';
 import { apiFetch, ApiError } from '../lib/api';
 import { runDemoGrievanceAnalysis } from '../lib/demoSimulation';
 import type { NlpAnalysisResponse, SessionUser } from '../types';
@@ -18,13 +19,6 @@ interface GrievanceAnalyzerDrawerProps {
   onClose: () => void;
   onAnalyzedAndSaved: () => void;
 }
-
-const DISTRICT_BLOCKS: Record<string, string[]> = {
-  Sehore: ['Nasrullaganj', 'Ichhawar', 'Ashta', 'Budhni'],
-  Vidisha: ['Basoda', 'Sironj', 'Gyaraspur', 'Kurwai'],
-  Raisen: ['Goharganj', 'Bareli', 'Begamganj', 'Udaipura'],
-  'Bhopal Rural': ['Berasia', 'Phanda'],
-};
 
 const SAMPLE_GRIEVANCES = [
   {
@@ -66,6 +60,19 @@ export const GrievanceAnalyzerDrawer: React.FC<GrievanceAnalyzerDrawerProps> = (
   const [analyzing, setAnalyzing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<NlpAnalysisResponse | null>(null);
+  const drawerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    drawerRef.current?.focus();
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -73,7 +80,7 @@ export const GrievanceAnalyzerDrawer: React.FC<GrievanceAnalyzerDrawerProps> = (
 
   const handleDistrictChange = (nextDistrict: string) => {
     setDistrict(nextDistrict);
-    const blocks = DISTRICT_BLOCKS[nextDistrict] ?? [];
+    const blocks = PILOT_DISTRICT_BLOCKS[nextDistrict] ?? [];
     setBlock(blocks[0] ?? '');
   };
 
@@ -83,18 +90,27 @@ export const GrievanceAnalyzerDrawer: React.FC<GrievanceAnalyzerDrawerProps> = (
     setError(null);
 
     if (!audioConsentVerified) {
+      e.target.value = '';
       setError('Speech-to-text blocked: verify citizen audio consent first.');
       return;
     }
 
     if (isDemoMode) {
+      e.target.value = '';
       setError('Audio transcription requires a verified pilot officer session (unavailable in Easy Demo sandbox).');
       return;
     }
 
     const allowedTypes = ['audio/webm', 'audio/mp3', 'audio/mpeg', 'audio/wav', 'audio/ogg'];
     if (!allowedTypes.includes(file.type)) {
+      e.target.value = '';
       setError('Unsupported audio format. Please upload WAV, MP3, OGG, or WebM audio.');
+      return;
+    }
+
+    if (file.size > 4_200_000) {
+      e.target.value = '';
+      setError('Audio recording exceeds the 4.2 MB pilot upload limit.');
       return;
     }
 
@@ -102,11 +118,11 @@ export const GrievanceAnalyzerDrawer: React.FC<GrievanceAnalyzerDrawerProps> = (
     try {
       const buffer = await file.arrayBuffer();
       const bytes = new Uint8Array(buffer);
-      let binary = '';
-      for (let i = 0; i < bytes.byteLength; i += 1) {
-        binary += String.fromCharCode(bytes[i]);
+      const chunks: string[] = [];
+      for (let i = 0; i < bytes.byteLength; i += 8192) {
+        chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
       }
-      const audioBase64 = btoa(binary);
+      const audioBase64 = btoa(chunks.join(''));
 
       const res = await apiFetch<{ redactedTranscript: string; redactionCount: number }>(
         '/nlp/transcribe-consented',
@@ -172,8 +188,15 @@ export const GrievanceAnalyzerDrawer: React.FC<GrievanceAnalyzerDrawerProps> = (
       role="dialog"
       aria-modal="true"
       aria-labelledby="analyzer-drawer-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="flex h-full w-full max-w-2xl flex-col border-l border-slate-200 dark:border-emerald-200/15 bg-white dark:bg-[#081714] shadow-2xl">
+      <div
+        ref={drawerRef}
+        tabIndex={-1}
+        className="flex h-full w-full max-w-2xl flex-col border-l border-slate-200 dark:border-emerald-200/15 bg-white dark:bg-[#081714] shadow-2xl focus:outline-none"
+      >
         {/* Chat-Header Inspired Triage Header */}
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#0b201b] px-6 py-4">
           <div>
@@ -230,9 +253,9 @@ export const GrievanceAnalyzerDrawer: React.FC<GrievanceAnalyzerDrawerProps> = (
                   id="nlp-district"
                   value={district}
                   onChange={(e) => handleDistrictChange(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-emerald-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500 focus:outline-none"
                 >
-                  {Object.keys(DISTRICT_BLOCKS).map((d) => (
+                  {Object.keys(PILOT_DISTRICT_BLOCKS).map((d) => (
                     <option key={d} value={d}>
                       {d}
                     </option>
@@ -248,9 +271,9 @@ export const GrievanceAnalyzerDrawer: React.FC<GrievanceAnalyzerDrawerProps> = (
                   id="nlp-block"
                   value={block}
                   onChange={(e) => setBlock(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-emerald-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500 focus:outline-none"
                 >
-                  {(DISTRICT_BLOCKS[district] ?? []).map((b) => (
+                  {(PILOT_DISTRICT_BLOCKS[district] ?? []).map((b) => (
                     <option key={b} value={b}>
                       {b}
                     </option>
@@ -269,7 +292,7 @@ export const GrievanceAnalyzerDrawer: React.FC<GrievanceAnalyzerDrawerProps> = (
                   max={10}
                   value={reopenCount}
                   onChange={(e) => setReopenCount(Number(e.target.value) || 0)}
-                  className="w-full rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm font-mono tabular-nums text-slate-900 dark:text-white focus:border-emerald-500 focus:outline-none"
+                  className="w-full rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm font-mono tabular-nums text-slate-900 dark:text-white focus:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500 focus:outline-none"
                 />
               </div>
             </div>
@@ -286,7 +309,7 @@ export const GrievanceAnalyzerDrawer: React.FC<GrievanceAnalyzerDrawerProps> = (
                 value={rawText}
                 onChange={(e) => setRawText(e.target.value)}
                 placeholder="Type or paste CM Helpline 181 complaint message..."
-                className="w-full rounded-2xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-4 py-3 text-sm leading-relaxed text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+                className="w-full rounded-2xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-4 py-3 text-sm leading-relaxed text-slate-900 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500 focus:outline-none"
               />
             </div>
 

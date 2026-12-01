@@ -2,16 +2,35 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const dataDir = path.resolve(process.cwd(), 'data');
-if (!fs.existsSync(dataDir)) {
-  fs.mkdirSync(dataDir, { recursive: true });
+function openDatabase(targetPath: string): DatabaseSync {
+  if (targetPath !== ':memory:') {
+    const dir = path.dirname(targetPath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+  }
+  const instance = new DatabaseSync(targetPath);
+  if (targetPath !== ':memory:') {
+    instance.exec('PRAGMA journal_mode = WAL;');
+  }
+  instance.exec('PRAGMA foreign_keys = ON;');
+  return instance;
 }
 
-const dbPath = path.join(dataDir, 'samadhan.db');
-export const db = new DatabaseSync(dbPath);
+const initialDbPath =
+  process.env.SAMADHAN_DB_PATH?.trim() || path.resolve(process.cwd(), 'data', 'samadhan.db');
 
-db.exec('PRAGMA journal_mode = WAL;');
-db.exec('PRAGMA foreign_keys = ON;');
+export let db: DatabaseSync = openDatabase(initialDbPath);
+
+export function configureDatabase(customPath: string): void {
+  try {
+    db.close();
+  } catch {
+    // Ignore if already closed
+  }
+  db = openDatabase(customPath);
+  initSchema();
+}
 
 export function initSchema(): void {
   db.exec(`

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { Suspense, lazy, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   AlertTriangle,
@@ -11,7 +11,6 @@ import {
 } from 'lucide-react';
 import { AnimatedCounter } from '../components/AnimatedCounter';
 import { MpHeroSection } from '../components/MpHeroSection';
-import { PilotSpatial3D } from '../components/PilotSpatial3D';
 import {
   DEMO_CITIZEN_GRIEVANCES,
   MP_55_DISTRICTS,
@@ -19,6 +18,10 @@ import {
 } from '../data/mpDistricts';
 import { apiFetch, ApiError } from '../lib/api';
 import type { CitizenGrievanceRecord, OverviewResponse, SessionUser } from '../types';
+
+const PilotSpatial3D = lazy(() =>
+  import('../components/PilotSpatial3D').then((m) => ({ default: m.PilotSpatial3D })),
+);
 
 interface OverviewPageProps {
   data: OverviewResponse | null;
@@ -297,6 +300,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                   <button
                     key={dept.name}
                     type="button"
+                    aria-pressed={isSelected}
                     onClick={() =>
                       setSelectedDeptFilter((prev) => (prev === dept.name ? 'ALL' : dept.name))
                     }
@@ -454,13 +458,19 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
           </div>
         ) : (
           <>
-            <PilotSpatial3D
-              clusters={data.topClusters}
-              selectedDistrict={selectedDistrict}
-              onSelectDistrict={onSelectDistrict}
-              onSelectCluster={onSelectCluster}
-              heightClass="h-[340px]"
-            />
+            <Suspense
+              fallback={
+                <div className="h-[340px] animate-pulse rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900/40" />
+              }
+            >
+              <PilotSpatial3D
+                clusters={data.topClusters}
+                selectedDistrict={selectedDistrict}
+                onSelectDistrict={onSelectDistrict}
+                onSelectCluster={onSelectCluster}
+                heightClass="h-[340px]"
+              />
+            </Suspense>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div className="civic-surface civic-surface-hover rounded-2xl p-5">
@@ -572,9 +582,14 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                       return (
                         <g
                           key={w.weekLabel}
+                          tabIndex={0}
+                          role="button"
+                          aria-label={`${w.weekLabel}: ${w.total} total grievances, ${w.repeats} repeat or reopened (${w.repeatPct}%)`}
                           onMouseEnter={() => setHoveredWeek(idx)}
                           onMouseLeave={() => setHoveredWeek(null)}
-                          className="cursor-pointer"
+                          onFocus={() => setHoveredWeek(idx)}
+                          onBlur={() => setHoveredWeek(null)}
+                          className="cursor-pointer focus-visible:outline-none"
                         >
                           <rect x={x} y={175 - totalHeight} width={16} height={Math.max(totalHeight, 2)} rx={3} fill={isActive ? 'rgba(148,163,184,0.65)' : 'rgba(148,163,184,0.35)'} />
                           <rect
@@ -706,7 +721,16 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     {data.topClusters.map((c) => (
                       <tr
                         key={c.id}
+                        tabIndex={0}
+                        role="button"
+                        aria-label={`Inspect cluster ${c.id}: ${c.title}`}
                         onClick={() => onSelectCluster(c.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onSelectCluster(c.id);
+                          }
+                        }}
                         className="cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-white/[0.04]"
                       >
                         <td className="px-6 py-3.5">

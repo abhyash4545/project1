@@ -49,6 +49,18 @@ export const PilotSpatial3D: React.FC<PilotSpatial3DProps> = ({
   const [contextLost, setContextLost] = useState(false);
 
   const autoRotateRef = useRef(autoRotate);
+  const selectedDistrictRef = useRef(selectedDistrict);
+  const districtVisualsRef = useRef<
+    Map<
+      string,
+      {
+        barMat: THREE.MeshPhysicalMaterial;
+        haloMat: THREE.MeshBasicMaterial;
+        tubeMat: THREE.MeshBasicMaterial;
+        colorHex: number;
+      }
+    >
+  >(new Map());
   const onSelectDistrictRef = useRef(onSelectDistrict);
   const onSelectClusterRef = useRef(onSelectCluster);
   const resetCamRef = useRef<(() => void) | null>(null);
@@ -56,6 +68,16 @@ export const PilotSpatial3D: React.FC<PilotSpatial3DProps> = ({
   useEffect(() => {
     autoRotateRef.current = autoRotate;
   }, [autoRotate]);
+
+  useEffect(() => {
+    selectedDistrictRef.current = selectedDistrict;
+    districtVisualsRef.current.forEach((v, district) => {
+      const isSelected = selectedDistrict === district;
+      v.barMat.emissiveIntensity = isSelected ? 0.85 : 0.35;
+      v.haloMat.color.setHex(isSelected ? 0xffffff : v.colorHex);
+      v.tubeMat.opacity = isSelected ? 0.85 : 0.4;
+    });
+  }, [selectedDistrict]);
 
   useEffect(() => {
     onSelectDistrictRef.current = onSelectDistrict;
@@ -227,11 +249,13 @@ export const PilotSpatial3D: React.FC<PilotSpatial3DProps> = ({
       roughness: 0.28,
     });
 
+    districtVisualsRef.current.clear();
+
     districtMetrics.forEach((dm) => {
       const coords = DISTRICT_COORDS[dm.district];
       if (!coords) return;
       const [dx, dz] = coords;
-      const isSelected = selectedDistrict === dm.district;
+      const isSelected = selectedDistrictRef.current === dm.district;
       const height = 0.55 + (dm.repeatPct / 100) * 1.35;
       const colorHex =
         dm.repeatPct >= 52 ? 0xf87171 : dm.repeatPct >= 42 ? 0xe69f4c : 0x34d399;
@@ -243,17 +267,15 @@ export const PilotSpatial3D: React.FC<PilotSpatial3DProps> = ({
       plinth.position.y = 0.07;
       towerGroup.add(plinth);
 
-      const bar = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.22, 0.26, height, 24),
-        new THREE.MeshPhysicalMaterial({
-          color: colorHex,
-          emissive: colorHex,
-          emissiveIntensity: isSelected ? 0.85 : 0.35,
-          metalness: 0.25,
-          roughness: 0.2,
-          clearcoat: 1.0,
-        }),
-      );
+      const barMat = new THREE.MeshPhysicalMaterial({
+        color: colorHex,
+        emissive: colorHex,
+        emissiveIntensity: isSelected ? 0.85 : 0.35,
+        metalness: 0.25,
+        roughness: 0.2,
+        clearcoat: 1.0,
+      });
+      const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, height, 24), barMat);
       bar.position.y = 0.14 + height / 2;
       bar.castShadow = !isSoftwareGl;
       bar.userData = {
@@ -264,10 +286,8 @@ export const PilotSpatial3D: React.FC<PilotSpatial3DProps> = ({
       interactives.push(bar);
       towerGroup.add(bar);
 
-      const halo = new THREE.Mesh(
-        new THREE.TorusGeometry(0.32, 0.018, 12, 36),
-        new THREE.MeshBasicMaterial({ color: isSelected ? 0xffffff : colorHex }),
-      );
+      const haloMat = new THREE.MeshBasicMaterial({ color: isSelected ? 0xffffff : colorHex });
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.018, 12, 36), haloMat);
       halo.rotation.x = Math.PI / 2;
       halo.position.y = 0.18 + height;
       towerGroup.add(halo);
@@ -286,6 +306,8 @@ export const PilotSpatial3D: React.FC<PilotSpatial3DProps> = ({
         opacity: isSelected ? 0.85 : 0.4,
       });
       scene.add(new THREE.Mesh(tubeGeo, tubeMat));
+
+      districtVisualsRef.current.set(dm.district, { barMat, haloMat, tubeMat, colorHex });
     });
 
     // Orbiting Root-Cause Cluster Nodes
@@ -471,6 +493,7 @@ export const PilotSpatial3D: React.FC<PilotSpatial3DProps> = ({
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       controls.dispose();
+      districtVisualsRef.current.clear();
       disposeObjectHierarchy(scene);
       envTex.dispose();
       renderer.dispose();
@@ -478,10 +501,14 @@ export const PilotSpatial3D: React.FC<PilotSpatial3DProps> = ({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [clusters.length, selectedDistrict]);
+  }, [clusters.length]);
 
   return (
-    <div className={`relative ${heightClass} w-full overflow-hidden rounded-2xl border border-emerald-950/20 dark:border-emerald-200/15 bg-[#061411]`}>
+    <div
+      role="region"
+      aria-label="3D spatial visualization of 4 pilot districts and active root-cause clusters"
+      className={`relative ${heightClass} w-full overflow-hidden rounded-2xl border border-emerald-950/20 dark:border-emerald-200/15 bg-[#061411]`}
+    >
       <div ref={mountRef} className="h-full w-full" />
 
       {contextLost && (
@@ -507,6 +534,7 @@ export const PilotSpatial3D: React.FC<PilotSpatial3DProps> = ({
         <div className="flex items-center gap-2 rounded-xl border border-emerald-200/15 bg-[#081c17]/95 px-3 py-2 shadow-xl">
           <button
             type="button"
+            aria-pressed={autoRotate}
             onClick={() => setAutoRotate((v) => !v)}
             className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 ${
               autoRotate

@@ -48,6 +48,16 @@ const authRateLimitMap = new Map<string, number[]>();
 
 function checkSlidingLimit(map: Map<string, number[]>, ip: string, maxRequests: number, windowMs = 60_000): boolean {
   const now = Date.now();
+  if (map.size > 1000) {
+    for (const [key, timestamps] of map.entries()) {
+      const fresh = timestamps.filter((ts) => now - ts < windowMs);
+      if (fresh.length === 0) {
+        map.delete(key);
+      } else {
+        map.set(key, fresh);
+      }
+    }
+  }
   const recent = (map.get(ip) ?? []).filter((ts) => now - ts < windowMs);
   if (recent.length >= maxRequests) {
     map.set(ip, recent);
@@ -207,7 +217,7 @@ apiRouter.post('/auth/login', (req, res) => {
   const normalizedEmail = parsed.data.email.toLowerCase();
   const envPasscode = process.env.PILOT_ADMIN_PASSCODE?.trim();
 
-  // Optional env passcode sign-in for PSMD admin (constant-time comparison)
+  // Optional env passcode sign-in restricted strictly to PSMD Admin accounts (constant-time comparison)
   if (envPasscode && envPasscode.length > 0 && constantTimeEqualsSecret(parsed.data.password, envPasscode)) {
     let existing = db
       .prepare('SELECT id, email, name, role, department, district FROM users WHERE email = ?')
@@ -222,7 +232,19 @@ apiRouter.post('/auth/login', (req, res) => {
         }
       | undefined;
 
+    if (existing && existing.role !== 'psmd_admin') {
+      res.status(403).json({ error: 'Pilot passcode sign-in is restricted to PSMD Admin accounts.' });
+      return;
+    }
+
     if (!existing) {
+      const existingAdmin = db
+        .prepare("SELECT COUNT(*) as cnt FROM users WHERE role = 'psmd_admin'")
+        .get() as { cnt: number };
+      if (existingAdmin.cnt > 0) {
+        res.status(401).json({ error: 'Use your registered PSMD Admin email address with the pilot passcode.' });
+        return;
+      }
       const id = `USR-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
       const randomHash = hashPassword(crypto.randomBytes(24).toString('hex'));
       db.prepare(
@@ -610,6 +632,16 @@ apiRouter.get('/overview', (req, res) => {
   });
 });
 
+function safeJsonStringArray(raw: unknown): string[] {
+  if (typeof raw !== 'string' || !raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
 function formatClusterRow(row: Record<string, unknown>) {
   return {
     id: row.id,
@@ -617,10 +649,10 @@ function formatClusterRow(row: Record<string, unknown>) {
     department: row.department,
     category: row.category,
     primary_district: row.primary_district,
-    affected_blocks: JSON.parse((row.affected_blocks as string) || '[]'),
+    affected_blocks: safeJsonStringArray(row.affected_blocks),
     root_cause_summary_en: row.root_cause_summary_en,
     root_cause_summary_hi: row.root_cause_summary_hi,
-    evidence_signals: JSON.parse((row.evidence_signals as string) || '[]'),
+    evidence_signals: safeJsonStringArray(row.evidence_signals),
     recommended_sop: row.recommended_sop,
     severity: row.severity,
     status: row.status,
@@ -633,29 +665,36 @@ function formatClusterRow(row: Record<string, unknown>) {
 }
 
 apiRouter.get('/clusters', (req, res) => {
-  const district = typeof req.query.district === 'string' && req.query.district !== 'ALL' ? req.query.district : null;
-  const severity = typeof req.query.severity === 'string' && req.query.severity !== 'ALL' ? req.query.severity : null;
-  const status = typeof req.query.status === 'string' && req.query.status !== 'ALL' ? req.query.status : null;
+  const district = typeof req.query.district === 'string' && req.query.district !== 'ALL' ? req.query.district.trim() : null;
+  const severity = typeof req.query.severity === 'string' && req.query.severity !== 'ALL' ? req.query.severity.trim() : null;
+  const status = typeof req.query.status === 'string' && req.query.status !== 'ALL' ? req.query.status.trim() : null;
   const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
 
-  const rows = db
-    .prepare('SELECT * FROM root_cause_clusters ORDER BY repeat_rate_pct DESC, grievance_count DESC')
-    .all() as Array<Record<string, unknown>>;
+  let sql = 'SELECT * FROM root_cause_clusters WHERE 1=1';
+  const params: Array<string> = [];
 
-  const filtered = rows
-    .map(formatClusterRow)
-    .filter((c) => {
-      if (district && c.primary_district !== district) return false;
-      if (severity && c.severity !== severity) return false;
-      if (status && c.status !== status) return false;
-      if (q) {
-        const hay = `${c.id} ${c.title} ${c.category} ${c.root_cause_summary_en} ${c.root_cause_summary_hi}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
+  if (district) {
+    sql += ' AND primary_district = ?';
+    params.push(district);
+  }
+  if (severity) {
+    sql += ' AND severity = ?';
+    params.push(severity);
+  }
+  if (status) {
+    sql += ' AND status = ?';
+    params.push(status);
+  }
+  if (q) {
+    const likePattern = `%${q}%`;
+    sql += ' AND (LOWER(id) LIKE ? OR LOWER(title) LIKE ? OR LOWER(category) LIKE ? OR LOWER(root_cause_summary_en) LIKE ? OR LOWER(root_cause_summary_hi) LIKE ?)';
+    params.push(likePattern, likePattern, likePattern, likePattern, likePattern);
+  }
 
-  res.json({ clusters: filtered });
+  sql += ' ORDER BY repeat_rate_pct DESC, grievance_count DESC';
+
+  const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
+  res.json({ clusters: rows.map(formatClusterRow) });
 });
 
 apiRouter.get('/clusters/:id', (req, res) => {
@@ -752,20 +791,34 @@ apiRouter.get('/geo', (req, res) => {
     premature_closure_count: number;
   }>;
 
-  const topCauseStmt = db.prepare(`
-    SELECT rc.id, rc.title, COUNT(*) as cnt
-    FROM grievances g
-    JOIN root_cause_clusters rc ON g.cluster_id = rc.id
-    WHERE g.district = ? AND g.block = ?
-    GROUP BY rc.id
-    ORDER BY cnt DESC
-    LIMIT 1
-  `);
+  // Single batched query eliminates per-block N+1 lookups
+  const clusterCauseSql = selectedDistrict
+    ? `SELECT g.district, g.block, rc.id, rc.title, COUNT(*) as cnt
+       FROM grievances g
+       JOIN root_cause_clusters rc ON g.cluster_id = rc.id
+       WHERE g.district = ?
+       GROUP BY g.district, g.block, rc.id
+       ORDER BY cnt DESC`
+    : `SELECT g.district, g.block, rc.id, rc.title, COUNT(*) as cnt
+       FROM grievances g
+       JOIN root_cause_clusters rc ON g.cluster_id = rc.id
+       GROUP BY g.district, g.block, rc.id
+       ORDER BY cnt DESC`;
+
+  const clusterCauseRows = (
+    selectedDistrict ? db.prepare(clusterCauseSql).all(selectedDistrict) : db.prepare(clusterCauseSql).all()
+  ) as Array<{ district: string; block: string; id: string; title: string; cnt: number }>;
+
+  const topCauseByBlock = new Map<string, { id: string; title: string }>();
+  for (const row of clusterCauseRows) {
+    const key = `${row.district}::${row.block}`;
+    if (!topCauseByBlock.has(key)) {
+      topCauseByBlock.set(key, { id: row.id, title: row.title });
+    }
+  }
 
   const enrichedBlocks = blockRows.map((b) => {
-    const topCause = topCauseStmt.get(b.district, b.block) as
-      | { id: string; title: string; cnt: number }
-      | undefined;
+    const topCause = topCauseByBlock.get(`${b.district}::${b.block}`);
     const repeatPct =
       b.total_grievances > 0 ? Number(((b.repeat_grievances / b.total_grievances) * 100).toFixed(1)) : 0;
     return {
@@ -797,48 +850,45 @@ apiRouter.get('/geo', (req, res) => {
 });
 
 apiRouter.get('/alerts', (req, res) => {
-  const status = typeof req.query.status === 'string' && req.query.status !== 'ALL' ? req.query.status : null;
-  const district = typeof req.query.district === 'string' && req.query.district !== 'ALL' ? req.query.district : null;
+  const status = typeof req.query.status === 'string' && req.query.status !== 'ALL' ? req.query.status.trim() : null;
+  const district = typeof req.query.district === 'string' && req.query.district !== 'ALL' ? req.query.district.trim() : null;
 
-  const rows = db.prepare('SELECT * FROM trend_alerts ORDER BY detected_at DESC').all() as Array<{
-    id: string;
-    cluster_id: string | null;
-    district: string;
-    block: string;
-    title: string;
-    spike_pct: number;
-    window_days: number;
-    status: string;
-    detected_at: string;
-  }>;
+  let sql = 'SELECT * FROM trend_alerts WHERE 1=1';
+  const params: string[] = [];
+  if (status) {
+    sql += ' AND status = ?';
+    params.push(status);
+  }
+  if (district) {
+    sql += ' AND district = ?';
+    params.push(district);
+  }
+  sql += ' ORDER BY detected_at DESC';
 
-  const alerts = rows.filter((a) => {
-    if (status && a.status !== status) return false;
-    if (district && a.district !== district) return false;
-    return true;
-  });
-
+  const alerts = db.prepare(sql).all(...params);
   res.json({ alerts });
 });
 
 apiRouter.get('/interventions', (req, res) => {
-  const status = typeof req.query.status === 'string' && req.query.status !== 'ALL' ? req.query.status : null;
-  const district = typeof req.query.district === 'string' && req.query.district !== 'ALL' ? req.query.district : null;
+  const status = typeof req.query.status === 'string' && req.query.status !== 'ALL' ? req.query.status.trim() : null;
+  const district = typeof req.query.district === 'string' && req.query.district !== 'ALL' ? req.query.district.trim() : null;
 
-  const rows = db
-    .prepare(
-      `SELECT i.*, rc.title as cluster_title
-       FROM interventions i
-       LEFT JOIN root_cause_clusters rc ON i.cluster_id = rc.id
-       ORDER BY i.updated_at DESC`,
-    )
-    .all() as Array<Record<string, unknown>>;
+  let sql = `SELECT i.*, rc.title as cluster_title
+             FROM interventions i
+             LEFT JOIN root_cause_clusters rc ON i.cluster_id = rc.id
+             WHERE 1=1`;
+  const params: string[] = [];
+  if (status) {
+    sql += ' AND i.status = ?';
+    params.push(status);
+  }
+  if (district) {
+    sql += ' AND i.district = ?';
+    params.push(district);
+  }
+  sql += ' ORDER BY i.updated_at DESC';
 
-  const filtered = rows.filter((r) => {
-    if (status && r.status !== status) return false;
-    if (district && r.district !== district) return false;
-    return true;
-  });
+  const filtered = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
 
   const total = filtered.length;
   const closed = filtered.filter((r) => r.status === 'completed' || r.status === 'verified').length;
@@ -1069,7 +1119,7 @@ apiRouter.post(
       return;
     }
 
-    const id = `INT-${Math.floor(200 + Math.random() * 799)}`;
+    const id = `INT-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
     const now = new Date().toISOString();
 
     db.prepare(
@@ -1100,7 +1150,8 @@ apiRouter.post(
       summary: `Created preventive intervention ${id} for ${cluster.id} in ${data.district}/${data.block}.`,
     });
 
-    res.status(201).json({ ok: true, id });
+    const created = db.prepare('SELECT * FROM interventions WHERE id = ?').get(id);
+    res.status(201).json({ ok: true, id, intervention: created });
   },
 );
 
@@ -1153,7 +1204,8 @@ apiRouter.patch(
       summary: `Updated intervention ${existing.id} to status=${parsed.data.status}, current_repeat_rate=${nextRate}%.`,
     });
 
-    res.json({ ok: true, id: existing.id, status: parsed.data.status, currentRepeatRate: nextRate });
+    const updated = db.prepare('SELECT * FROM interventions WHERE id = ?').get(existing.id);
+    res.json({ ok: true, id: existing.id, status: parsed.data.status, currentRepeatRate: nextRate, intervention: updated });
   },
 );
 
@@ -1230,8 +1282,8 @@ apiRouter.post(
         }
 
         if (saveToLedger) {
-          savedGrievanceId = `CM181-${Math.floor(8500 + Math.random() * 1400)}`;
-          const extRef = `181-MP-2026-${savedGrievanceId.slice(-4)}`;
+          savedGrievanceId = `CM181-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
+          const extRef = `181-MP-2026-${savedGrievanceId.slice(-6)}`;
           const now = new Date().toISOString();
 
           db.prepare(
@@ -1319,6 +1371,12 @@ apiRouter.post(
   requireAuth,
   requireRole(['psmd_admin', 'dept_nodal', 'district_officer']),
   async (req: AuthenticatedRequest, res) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkAiRateLimit(clientIp)) {
+      res.status(429).json({ error: 'Audio transcription rate limit exceeded. Please wait a minute.' });
+      return;
+    }
+
     const parsed = transcribeAudioSchema.safeParse(req.body);
     if (!parsed.success) {
       handleZodError(res, parsed.error);
@@ -1506,14 +1564,18 @@ apiRouter.post('/grievances/classify', async (req, res) => {
     return;
   }
 
-  const result = await classifyCitizenGrievanceWithGemini({
-    description: parsed.data.description,
-    district: parsed.data.district,
-    preferredDepartment: parsed.data.preferredDepartment,
-    locationDetails: parsed.data.locationDetails,
-  });
+  try {
+    const result = await classifyCitizenGrievanceWithGemini({
+      description: parsed.data.description,
+      district: parsed.data.district,
+      preferredDepartment: parsed.data.preferredDepartment,
+      locationDetails: parsed.data.locationDetails,
+    });
 
-  res.json(result);
+    res.json(result);
+  } catch {
+    res.status(500).json({ error: 'Unable to classify grievance at this time.' });
+  }
 });
 
 const registerCitizenGrievanceSchema = z.object({
@@ -1553,89 +1615,93 @@ apiRouter.post('/grievances/register', async (req, res) => {
     return;
   }
 
-  const aiResult = await classifyCitizenGrievanceWithGemini({
-    description: parsed.data.description,
-    district: parsed.data.district,
-    preferredDepartment: parsed.data.department,
-    locationDetails: parsed.data.locationDetails,
-  });
+  try {
+    const aiResult = await classifyCitizenGrievanceWithGemini({
+      description: parsed.data.description,
+      district: parsed.data.district,
+      preferredDepartment: parsed.data.department,
+      locationDetails: parsed.data.locationDetails,
+    });
 
-  const now = new Date().toISOString();
-  const id = `CG-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
-  const trackingSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
-  const trackingId = `MP181-2026-${trackingSuffix}`;
+    const now = new Date().toISOString();
+    const id = `CG-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+    const trackingSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+    const trackingId = `MP181-2026-${trackingSuffix}`;
 
-  const maskedName = maskCitizenName(parsed.data.citizenName);
-  const maskedMobile = maskMobileNumber(parsed.data.mobileNumber);
-  const safeAttachmentName = parsed.data.attachmentName
-    ? parsed.data.attachmentName.replace(/[^\w.\-\s()]/g, '_').slice(0, 100)
-    : null;
+    const maskedName = maskCitizenName(parsed.data.citizenName);
+    const maskedMobile = maskMobileNumber(parsed.data.mobileNumber);
+    const safeAttachmentName = parsed.data.attachmentName
+      ? parsed.data.attachmentName.replace(/[^\w.\-\s()]/g, '_').slice(0, 100)
+      : null;
 
-  const timeline: CitizenTimelineStep[] = [
-    {
-      step: 'Submitted',
-      timestamp: now,
-      actor: 'Citizen Portal (PII Masked)',
-      note: `Complaint registered for ${parsed.data.district} (${parsed.data.locationDetails}). Personal contact masked at ingestion.`,
-    },
-    {
-      step: 'AI Advisory Triage',
-      timestamp: now,
-      actor: aiResult.modelName,
-      note: `Advisory classification: ${aiResult.department} · Urgency: ${aiResult.urgency.toUpperCase()} · Suggested Desk: ${aiResult.suggestedAuthority}.`,
-    },
-  ];
+    const timeline: CitizenTimelineStep[] = [
+      {
+        step: 'Submitted',
+        timestamp: now,
+        actor: 'Citizen Portal (PII Masked)',
+        note: `Complaint registered for ${parsed.data.district} (${parsed.data.locationDetails}). Personal contact masked at ingestion.`,
+      },
+      {
+        step: 'AI Advisory Triage',
+        timestamp: now,
+        actor: aiResult.modelName,
+        note: `Advisory classification: ${aiResult.department} · Urgency: ${aiResult.urgency.toUpperCase()} · Suggested Desk: ${aiResult.suggestedAuthority}.`,
+      },
+    ];
 
-  db.prepare(
-    `INSERT INTO citizen_grievances (
-       id, tracking_id, masked_citizen_name, masked_mobile, district, department, category,
-       location_details, redacted_description, pii_redacted_count, urgency, status,
-       ai_department, ai_category, ai_summary_en, ai_summary_hi, suggested_authority,
-       duplicate_flag, model_name, attachment_name, attachment_mime, timeline_json,
-       created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Submitted', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(
-    id,
-    trackingId,
-    maskedName,
-    maskedMobile,
-    parsed.data.district,
-    parsed.data.department,
-    parsed.data.category,
-    parsed.data.locationDetails,
-    aiResult.redactedDescription,
-    aiResult.piiRedactedCount,
-    aiResult.urgency,
-    aiResult.department,
-    aiResult.category,
-    aiResult.summaryEn,
-    aiResult.summaryHi,
-    aiResult.suggestedAuthority,
-    aiResult.possibleDuplicate ? 1 : 0,
-    aiResult.modelName,
-    safeAttachmentName,
-    parsed.data.attachmentMime ?? null,
-    JSON.stringify(timeline),
-    now,
-    now,
-  );
+    db.prepare(
+      `INSERT INTO citizen_grievances (
+         id, tracking_id, masked_citizen_name, masked_mobile, district, department, category,
+         location_details, redacted_description, pii_redacted_count, urgency, status,
+         ai_department, ai_category, ai_summary_en, ai_summary_hi, suggested_authority,
+         duplicate_flag, model_name, attachment_name, attachment_mime, timeline_json,
+         created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Submitted', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      id,
+      trackingId,
+      maskedName,
+      maskedMobile,
+      parsed.data.district,
+      parsed.data.department,
+      parsed.data.category,
+      parsed.data.locationDetails,
+      aiResult.redactedDescription,
+      aiResult.piiRedactedCount,
+      aiResult.urgency,
+      aiResult.department,
+      aiResult.category,
+      aiResult.summaryEn,
+      aiResult.summaryHi,
+      aiResult.suggestedAuthority,
+      aiResult.possibleDuplicate ? 1 : 0,
+      aiResult.modelName,
+      safeAttachmentName,
+      parsed.data.attachmentMime ?? null,
+      JSON.stringify(timeline),
+      now,
+      now,
+    );
 
-  writeAuditLog({
-    eventType: 'citizen_submission',
-    actor: `citizen:${maskedMobile}`,
-    modelName: aiResult.modelName,
-    guardrailPassed: aiResult.guardrailPassed,
-    summary: `Registered ${trackingId} for ${parsed.data.district} (${parsed.data.department}) with PII masked.`,
-  });
+    writeAuditLog({
+      eventType: 'citizen_submission',
+      actor: `citizen:${maskedMobile}`,
+      modelName: aiResult.modelName,
+      guardrailPassed: aiResult.guardrailPassed,
+      summary: `Registered ${trackingId} for ${parsed.data.district} (${parsed.data.department}) with PII masked.`,
+    });
 
-  const savedRow = db
-    .prepare('SELECT * FROM citizen_grievances WHERE tracking_id = ?')
-    .get(trackingId) as Record<string, unknown>;
+    const savedRow = db
+      .prepare('SELECT * FROM citizen_grievances WHERE tracking_id = ?')
+      .get(trackingId) as Record<string, unknown>;
 
-  res.status(201).json({
-    grievance: formatCitizenRow(savedRow),
-    classification: aiResult,
-  });
+    res.status(201).json({
+      grievance: formatCitizenRow(savedRow),
+      classification: aiResult,
+    });
+  } catch {
+    res.status(500).json({ error: 'Unable to register citizen grievance at this time.' });
+  }
 });
 
 apiRouter.get('/grievances/track/:trackingId', (req, res) => {
@@ -1651,7 +1717,7 @@ apiRouter.get('/grievances/track/:trackingId', (req, res) => {
 
   if (!row) {
     res.status(404).json({
-      error: `No live submission found for tracking ID "${trackingId}". Check the ID or inspect a Demo Tracking ID (e.g., MP-DEMO-1001).`,
+      error: `No live submission found for tracking ID "${trackingId}". Check the ID or inspect a Demo Tracking ID (e.g., CM181-DEMO-8401).`,
     });
     return;
   }
@@ -1667,20 +1733,22 @@ apiRouter.get('/grievances/citizen', (req, res) => {
       ? req.query.department.trim()
       : null;
 
-  const rows = db
-    .prepare('SELECT * FROM citizen_grievances ORDER BY created_at DESC LIMIT 60')
-    .all() as Array<Record<string, unknown>>;
+  let sql = 'SELECT * FROM citizen_grievances WHERE 1=1';
+  const params: string[] = [];
+  if (district) {
+    sql += ' AND district = ?';
+    params.push(district);
+  }
+  if (department) {
+    sql += ' AND department = ?';
+    params.push(department);
+  }
+  sql += ' ORDER BY created_at DESC LIMIT 60';
 
-  const filtered = rows
-    .filter((r) => {
-      if (district && r.district !== district) return false;
-      if (department && r.department !== department) return false;
-      return true;
-    })
-    .map(formatCitizenRow);
+  const rows = db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
 
   res.json({
-    grievances: filtered,
+    grievances: rows.map(formatCitizenRow),
     totalDistrictsSupported: MP_55_DISTRICTS.length,
     totalDepartmentsSupported: MP_DEPARTMENTS.length,
   });

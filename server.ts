@@ -1,14 +1,14 @@
 import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
-import express from 'express';
-import { createServer as createViteServer } from 'vite';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import { initSchema } from './server/db.ts';
 import { apiRouter } from './server/routes.ts';
 import { seedPilotDatabaseIfEmpty } from './server/seed.ts';
 
-function getOriginBase(req: express.Request): string {
+function getOriginBase(req: Request): string {
   const configured = process.env.APP_URL?.trim();
   if (configured && configured !== 'MY_APP_URL') {
     return configured.replace(/\/+$/, '');
@@ -18,13 +18,18 @@ function getOriginBase(req: express.Request): string {
   return `${proto}://${host}`;
 }
 
-async function startServer() {
+export interface CreateAppOptions {
+  isProd?: boolean;
+  attachVite?: boolean;
+}
+
+export async function createApp(options: CreateAppOptions = {}): Promise<express.Express> {
   initSchema();
   seedPilotDatabaseIfEmpty();
 
   const app = express();
-  const port = Number(process.env.PORT) || 3000;
-  const isProd = process.env.NODE_ENV === 'production';
+  const isProd = options.isProd ?? process.env.NODE_ENV === 'production';
+  const attachVite = options.attachVite ?? !isProd;
 
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
@@ -47,35 +52,39 @@ async function startServer() {
       const originalEnd = res.end.bind(res);
       const chunks: Buffer[] = [];
 
-      res.write = ((chunk: unknown, ...args: unknown[]) => {
+      res.write = ((chunk: unknown, encoding?: unknown, cb?: unknown) => {
         if (chunk) {
-          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+          const enc = typeof encoding === 'string' ? (encoding as BufferEncoding) : undefined;
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), enc));
         }
+        if (typeof encoding === 'function') encoding();
+        else if (typeof cb === 'function') cb();
         return true;
       }) as typeof res.write;
 
-      res.end = ((chunk?: unknown, ...args: unknown[]) => {
+      res.end = ((chunk?: unknown, encoding?: unknown, cb?: unknown) => {
+        const doneCb = typeof encoding === 'function' ? encoding : typeof cb === 'function' ? cb : undefined;
         if (chunk && typeof chunk !== 'function') {
-          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
+          const enc = typeof encoding === 'string' ? (encoding as BufferEncoding) : undefined;
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), enc));
         }
         const contentType = String(res.getHeader('Content-Type') || '');
         const compressible =
           /^(text\/|application\/(javascript|json|xml)|image\/svg\+xml)/i.test(contentType);
         const raw = Buffer.concat(chunks);
 
+        res.write = originalWrite;
+        res.end = originalEnd;
+
         if (!compressible || raw.length < 1024 || res.headersSent) {
-          res.write = originalWrite;
-          res.end = originalEnd;
-          return originalEnd(raw.length > 0 ? raw : undefined);
+          return originalEnd(raw.length > 0 ? raw : undefined, doneCb as (() => void) | undefined);
         }
 
         const gz = zlib.gzipSync(raw, { level: 6 });
         res.setHeader('Content-Encoding', 'gzip');
         res.setHeader('Vary', 'Accept-Encoding');
         res.setHeader('Content-Length', String(gz.length));
-        res.write = originalWrite;
-        res.end = originalEnd;
-        return originalEnd(gz);
+        return originalEnd(gz, doneCb as (() => void) | undefined);
       }) as typeof res.end;
 
       next();
@@ -88,6 +97,23 @@ async function startServer() {
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), payment=(), usb=()');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    if (isProd) {
+      res.setHeader(
+        'Content-Security-Policy',
+        [
+          "default-src 'self'",
+          "script-src 'self'",
+          "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+          "font-src 'self' https://fonts.gstatic.com data:",
+          "img-src 'self' data: blob:",
+          "connect-src 'self'",
+          "object-src 'none'",
+          "base-uri 'self'",
+          "form-action 'self'",
+          "frame-ancestors 'self' https://aistudio.google.com https://*.google.com",
+        ].join('; '),
+      );
+    }
     if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
@@ -99,9 +125,10 @@ async function startServer() {
     const origin = req.headers.origin;
     if (origin) {
       const host = req.get('x-forwarded-host')?.split(',')[0]?.trim() || req.get('host');
-      const allowedAppUrl = process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL'
-        ? process.env.APP_URL.replace(/\/+$/, '')
-        : null;
+      const allowedAppUrl =
+        process.env.APP_URL && process.env.APP_URL !== 'MY_APP_URL'
+          ? process.env.APP_URL.replace(/\/+$/, '')
+          : null;
       let originHost = '';
       try {
         originHost = new URL(origin).host;
@@ -112,7 +139,7 @@ async function startServer() {
       const sameHost = host && originHost === host;
       const matchesAppUrl = allowedAppUrl && origin === allowedAppUrl;
       if (!sameHost && !matchesAppUrl && req.method !== 'GET' && req.method !== 'HEAD') {
-        res.status(403).json({ error: 'Cross-origin mutation rejected.' });
+        res.status(403).json({ error: 'Cross-origin state mutation rejected.' });
         return;
       }
       if (sameHost || matchesAppUrl) {
@@ -159,13 +186,19 @@ async function startServer() {
 
   app.use('/api', apiRouter);
 
-  if (!isProd) {
+  // Unknown API route fallback
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Endpoint not found.' });
+  });
+
+  if (attachVite && !isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
-  } else {
+  } else if (isProd) {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(
       '/assets',
@@ -190,12 +223,34 @@ async function startServer() {
     });
   }
 
+  // Secure global error handler (never leaks stack traces to clients)
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof SyntaxError && 'status' in err && (err as { status?: number }).status === 400) {
+      res.status(400).json({ error: 'Malformed JSON in request body.' });
+      return;
+    }
+    res.status(500).json({ error: 'Unexpected internal server error.' });
+  });
+
+  return app;
+}
+
+async function startServer(): Promise<void> {
+  const port = Number(process.env.PORT) || 3000;
+  const app = await createApp();
   app.listen(port, '0.0.0.0', () => {
     console.log(`SamadhanLens 181 server listening on http://0.0.0.0:${port}`);
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start SamadhanLens 181 server:', err);
-  process.exit(1);
-});
+const isEntryPoint =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href &&
+  process.env.VITEST !== 'true';
+
+if (isEntryPoint) {
+  startServer().catch((err) => {
+    console.error('Failed to start SamadhanLens 181 server:', err);
+    process.exit(1);
+  });
+}

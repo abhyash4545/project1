@@ -100,7 +100,7 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
   const [submittedRecord, setSubmittedRecord] = useState<CitizenGrievanceRecord | null>(null);
 
   // Tracking State
-  const [trackInput, setTrackInput] = useState(initialTrackingId || 'MP-DEMO-1001');
+  const [trackInput, setTrackInput] = useState(initialTrackingId || 'CM181-DEMO-8401');
   const [trackedRecord, setTrackedRecord] = useState<CitizenGrievanceRecord | null>(
     DEMO_CITIZEN_GRIEVANCES[0],
   );
@@ -168,7 +168,13 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
       'application/pdf',
     ];
     if (!allowed.includes(file.type as (typeof allowed)[number])) {
+      e.target.value = '';
       setFormError('Supported attachments: JPG, PNG, WEBP images or PDF documents.');
+      return;
+    }
+    if (file.size > 10_000_000) {
+      e.target.value = '';
+      setFormError('Attachment exceeds the 10 MB maximum file size.');
       return;
     }
     setFormError(null);
@@ -249,6 +255,7 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
     const demoMatch = DEMO_CITIZEN_GRIEVANCES.find((d) => d.trackingId === clean);
     if (demoMatch) {
       setTrackedRecord(demoMatch);
+      setOfficerStatus(demoMatch.status);
       return;
     }
 
@@ -335,7 +342,11 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0D1E35] p-1">
+          <div
+            role="tablist"
+            aria-label="Citizen grievance portal sections"
+            className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0D1E35] p-1"
+          >
             {(
               [
                 { id: 'register', label: 'Register Grievance' },
@@ -347,6 +358,8 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
               <button
                 key={tab.id}
                 type="button"
+                role="tab"
+                aria-selected={subTab === tab.id}
                 onClick={() => setSubTab(tab.id)}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   subTab === tab.id
@@ -383,6 +396,7 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
                   key={s.label}
                   type="button"
                   onClick={() => {
+                    setFormError(null);
                     setDistrict(s.district);
                     handleDepartmentChange(s.department);
                     setCategory(s.category);
@@ -722,17 +736,17 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
             >
               <div className="flex-1">
                 <label htmlFor="track-id-input" className="mb-1 block text-xs font-semibold text-[#0F294A] dark:text-slate-200">
-                  Enter Grievance Tracking ID (Live `MP181-2026-...` or Demo `MP-DEMO-1001`)
+                  Enter Grievance Tracking ID (Live `MP181-2026-...` or Demo `CM181-DEMO-8401`)
                 </label>
                 <div className="relative">
-                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
                   <input
                     id="track-id-input"
                     type="text"
                     value={trackInput}
                     onChange={(e) => setTrackInput(e.target.value)}
-                    placeholder="e.g., MP-DEMO-1001 or MP181-2026-A1B2C3"
-                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1E35] py-2.5 pl-10 pr-4 font-mono text-sm text-slate-900 dark:text-white focus:border-[#0F294A] focus:outline-none"
+                    placeholder="e.g., CM181-DEMO-8401 or MP181-2026-A1B2C3"
+                    className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1E35] py-2.5 pl-10 pr-4 font-mono text-sm text-slate-900 dark:text-white focus:border-[#0F294A] focus-visible:ring-2 focus-visible:ring-[#0F294A] focus:outline-none"
                   />
                 </div>
               </div>
@@ -777,7 +791,7 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
             </div>
 
             {trackError && (
-              <div className="mt-4 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-700 dark:text-red-200">
+              <div role="alert" className="mt-4 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs text-red-700 dark:text-red-200">
                 {trackError}
               </div>
             )}
@@ -907,6 +921,7 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
                       </div>
                     )}
                     <select
+                      aria-label="Updated grievance resolution status"
                       value={officerStatus}
                       onChange={(e) => setOfficerStatus(e.target.value as CitizenGrievanceStatus)}
                       className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1E35] px-3 py-2 text-xs text-slate-900 dark:text-white"
@@ -918,6 +933,7 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
                     </select>
                     <input
                       type="text"
+                      aria-label="Officer field verification or action note"
                       required
                       minLength={4}
                       value={officerNote}
@@ -959,14 +975,16 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
 
           <div className="divide-y divide-slate-200 dark:divide-slate-800">
             {DEMO_CITIZEN_GRIEVANCES.map((g) => (
-              <div
+              <button
                 key={g.id}
+                type="button"
                 onClick={() => {
                   setTrackInput(g.trackingId);
                   setTrackedRecord(g);
+                  setOfficerStatus(g.status);
                   setSubTab('track');
                 }}
-                className="flex flex-col gap-2 px-6 py-4 cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-white/[0.03] sm:flex-row sm:items-center sm:justify-between"
+                className="flex w-full flex-col gap-2 px-6 py-4 text-left transition-colors hover:bg-slate-50 dark:hover:bg-white/[0.03] sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -989,7 +1007,7 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
                     {g.status}
                   </span>
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         </section>
@@ -1005,7 +1023,7 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
                 <h2 className="text-base font-semibold text-[#0F294A] dark:text-white">
                   Live Citizen Submissions (SQLite Persisted)
                 </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
+                <p className="text-xs text-slate-600 dark:text-slate-400">
                   Real complaints submitted via the registration form with PII automatically masked.
                 </p>
               </div>
@@ -1020,20 +1038,22 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
           </div>
 
           {liveSubmissions.length === 0 ? (
-            <div className="p-10 text-center text-sm text-slate-500 dark:text-slate-400">
+            <div className="p-10 text-center text-sm text-slate-600 dark:text-slate-400">
               No live citizen grievances submitted yet. Use the &ldquo;Register Grievance&rdquo; tab to file a new grievance and receive a live tracking ID.
             </div>
           ) : (
             <div className="divide-y divide-slate-200 dark:divide-slate-800">
               {liveSubmissions.map((g) => (
-                <div
+                <button
                   key={g.id}
+                  type="button"
                   onClick={() => {
                     setTrackInput(g.trackingId);
                     setTrackedRecord(g);
+                    setOfficerStatus(g.status);
                     setSubTab('track');
                   }}
-                  className="flex flex-col gap-2 px-6 py-4 cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-white/[0.03] sm:flex-row sm:items-center sm:justify-between"
+                  className="flex w-full flex-col gap-2 px-6 py-4 text-left transition-colors hover:bg-slate-50 dark:hover:bg-white/[0.03] sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -1055,7 +1075,7 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
                       {g.status}
                     </span>
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           )}

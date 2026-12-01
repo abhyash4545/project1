@@ -18,14 +18,14 @@ import type { CitizenGrievanceRecord } from '../types';
 
 interface MpInteractiveMapProps {
   selectedDistrict: string;
-  liveSubmissions: CitizenGrievanceRecord[];
+  liveSubmissions?: CitizenGrievanceRecord[];
   onSelectDistrict: (districtName: string) => void;
-  onRegisterInDistrict: (districtName: string) => void;
+  onRegisterInDistrict?: (districtName: string) => void;
 }
 
 export const MpInteractiveMap: React.FC<MpInteractiveMapProps> = ({
   selectedDistrict,
-  liveSubmissions,
+  liveSubmissions = [],
   onSelectDistrict,
   onRegisterInDistrict,
 }) => {
@@ -126,7 +126,7 @@ export const MpInteractiveMap: React.FC<MpInteractiveMapProps> = ({
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search English / हिंदी..."
                 aria-label="Search 55 Madhya Pradesh districts"
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1E35] py-2 pl-9 pr-3 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-[#0F294A] dark:focus:border-amber-400 focus:outline-none"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1E35] py-2 pl-9 pr-3 text-xs text-slate-900 dark:text-white placeholder:text-slate-500 focus:border-[#0F294A] dark:focus:border-amber-400 focus-visible:ring-2 focus-visible:ring-[#0F294A] focus:outline-none"
               />
             </div>
 
@@ -137,7 +137,7 @@ export const MpInteractiveMap: React.FC<MpInteractiveMapProps> = ({
                 if (e.target.value) onSelectDistrict(e.target.value);
               }}
               aria-label="Jump directly to any of 55 districts"
-              className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1E35] px-3 py-2 text-xs font-medium text-slate-900 dark:text-white focus:border-[#0F294A] dark:focus:border-amber-400 focus:outline-none"
+              className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1E35] px-3 py-2 text-xs font-medium text-slate-900 dark:text-white focus:border-[#0F294A] dark:focus:border-amber-400 focus-visible:ring-2 focus-visible:ring-[#0F294A] focus:outline-none"
             >
               <option value="">Select any of 55 Districts...</option>
               {MP_55_DISTRICTS.map((d) => (
@@ -149,12 +149,12 @@ export const MpInteractiveMap: React.FC<MpInteractiveMapProps> = ({
 
             {/* Sort Selector */}
             <div className="flex items-center gap-1.5">
-              <Filter className="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" />
+              <Filter className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
               <select
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as 'name' | 'total' | 'pending')}
                 aria-label="Sort districts"
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1E35] px-3 py-2 text-xs font-medium text-slate-900 dark:text-white focus:border-[#0F294A] focus:outline-none"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1E35] px-3 py-2 text-xs font-medium text-slate-900 dark:text-white focus:border-[#0F294A] focus-visible:ring-2 focus-visible:ring-[#0F294A] focus:outline-none"
               >
                 <option value="name">Sort: A–Z Name</option>
                 <option value="total">Sort: Highest Grievances</option>
@@ -165,13 +165,14 @@ export const MpInteractiveMap: React.FC<MpInteractiveMapProps> = ({
         </div>
 
         {/* 10 Division Filter Tabs */}
-        <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-slate-200 dark:border-slate-800 pt-3.5">
+        <div className="mt-4 flex flex-wrap items-center gap-1.5 border-t border-slate-200 dark:border-slate-800 pt-3.5" role="group" aria-label="Filter districts by division">
           {MP_DIVISIONS.map((div) => {
             const active = divisionFilter === div;
             return (
               <button
                 key={div}
                 type="button"
+                aria-pressed={active}
                 onClick={() => setDivisionFilter(div)}
                 className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   active
@@ -288,10 +289,22 @@ export const MpInteractiveMap: React.FC<MpInteractiveMapProps> = ({
                 return (
                   <g
                     key={d.id}
+                    tabIndex={0}
+                    role="button"
+                    aria-pressed={isSelected}
+                    aria-label={`${d.nameEn} (${d.nameHi}), ${d.division} division, ${d.demoStats.total + liveCount} grievances`}
                     onClick={() => onSelectDistrict(d.nameEn)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelectDistrict(d.nameEn);
+                      }
+                    }}
+                    onFocus={() => setHoveredId(d.id)}
+                    onBlur={() => setHoveredId(null)}
                     onMouseEnter={() => setHoveredId(d.id)}
                     onMouseLeave={() => setHoveredId(null)}
-                    className="cursor-pointer"
+                    className="cursor-pointer focus-visible:outline-none"
                     opacity={inFilter ? 1 : 0.2}
                   >
                     {(isSelected || liveCount > 0) && (
@@ -403,7 +416,7 @@ export const MpInteractiveMap: React.FC<MpInteractiveMapProps> = ({
           <div className="mt-5 space-y-2 border-t border-slate-200 dark:border-slate-800 pt-4">
             <button
               type="button"
-              onClick={() => onRegisterInDistrict(inspected.nameEn)}
+              onClick={() => onRegisterInDistrict?.(inspected.nameEn)}
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#EA580C] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#DC4C04]"
             >
               <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
@@ -443,6 +456,7 @@ export const MpInteractiveMap: React.FC<MpInteractiveMapProps> = ({
                 <button
                   key={d.id}
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => onSelectDistrict(d.nameEn)}
                   className={`text-left rounded-xl border p-3.5 transition-all ${
                     isSelected
@@ -460,13 +474,13 @@ export const MpInteractiveMap: React.FC<MpInteractiveMapProps> = ({
                       </div>
                     </div>
                     {d.isNewDistrict && (
-                      <span className="font-mono text-[10px] font-semibold text-[#EA580C] dark:text-amber-300 shrink-0">
+                      <span className="font-mono text-[10px] font-semibold text-[#C2410C] dark:text-amber-300 shrink-0">
                         NEW
                       </span>
                     )}
                   </div>
 
-                  <div className="mt-2.5 flex items-center justify-between border-t border-slate-100 dark:border-slate-800 pt-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  <div className="mt-2.5 flex items-center justify-between border-t border-slate-100 dark:border-slate-800 pt-2 text-[11px] text-slate-600 dark:text-slate-400 tabular-nums">
                     <span>{d.division}</span>
                     <span className="font-mono font-semibold text-[#0F294A] dark:text-slate-200">
                       {d.demoStats.total + liveCount} total

@@ -1,9 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Compass, Layers, MapPin } from 'lucide-react';
-import { MpInteractiveMap } from '../components/MpInteractiveMap';
-import { PilotSpatial3D } from '../components/PilotSpatial3D';
+import { PILOT_DISTRICT_NAMES } from '../data/mpDistricts';
 import { apiFetch, ApiError } from '../lib/api';
 import type { CitizenGrievanceRecord, GeoResponse, RootCauseCluster } from '../types';
+
+const MpInteractiveMap = lazy(() =>
+  import('../components/MpInteractiveMap').then((m) => ({ default: m.MpInteractiveMap })),
+);
+const PilotSpatial3D = lazy(() =>
+  import('../components/PilotSpatial3D').then((m) => ({ default: m.PilotSpatial3D })),
+);
 
 interface GeoHotspotsPageProps {
   selectedDistrict: string;
@@ -72,9 +78,9 @@ export const GeoHotspotsPage: React.FC<GeoHotspotsPageProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const pilotDistricts = ['Sehore', 'Vidisha', 'Raisen', 'Bhopal Rural'];
+      const pilotSet = new Set<string>(PILOT_DISTRICT_NAMES);
       const q =
-        selectedDistrict !== 'ALL' && pilotDistricts.includes(selectedDistrict)
+        selectedDistrict !== 'ALL' && pilotSet.has(selectedDistrict)
           ? `?district=${encodeURIComponent(selectedDistrict)}`
           : '';
       const res = await apiFetch<GeoResponse>(`/geo${q}`);
@@ -112,9 +118,15 @@ export const GeoHotspotsPage: React.FC<GeoHotspotsPageProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0D1E35] p-1">
+        <div
+          role="tablist"
+          aria-label="Geospatial view mode"
+          className="flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-[#0D1E35] p-1"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={viewMode === 'mp55'}
             onClick={() => setViewMode('mp55')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
               viewMode === 'mp55'
@@ -127,6 +139,8 @@ export const GeoHotspotsPage: React.FC<GeoHotspotsPageProps> = ({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={viewMode === 'pilot4'}
             onClick={() => setViewMode('pilot4')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
               viewMode === 'pilot4'
@@ -141,12 +155,18 @@ export const GeoHotspotsPage: React.FC<GeoHotspotsPageProps> = ({
       </section>
 
       {viewMode === 'mp55' ? (
-        <MpInteractiveMap
-          selectedDistrict={selectedDistrict}
-          liveSubmissions={liveSubmissions}
-          onSelectDistrict={onChangeDistrict}
-          onRegisterInDistrict={onRegisterInDistrict}
-        />
+        <Suspense
+          fallback={
+            <div className="h-[520px] animate-pulse rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900/40" />
+          }
+        >
+          <MpInteractiveMap
+            selectedDistrict={selectedDistrict}
+            liveSubmissions={liveSubmissions}
+            onSelectDistrict={onChangeDistrict}
+            onRegisterInDistrict={onRegisterInDistrict}
+          />
+        </Suspense>
       ) : loading && !data ? (
         <div className="space-y-6">
           <div className="h-[340px] animate-pulse rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900/40" />
@@ -164,13 +184,19 @@ export const GeoHotspotsPage: React.FC<GeoHotspotsPageProps> = ({
         </div>
       ) : (
         <>
-          <PilotSpatial3D
-            clusters={clusters}
-            selectedDistrict={selectedDistrict}
-            onSelectDistrict={onChangeDistrict}
-            onSelectCluster={onSelectCluster}
-            heightClass="h-[340px]"
-          />
+          <Suspense
+            fallback={
+              <div className="h-[340px] animate-pulse rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900/40" />
+            }
+          >
+            <PilotSpatial3D
+              clusters={clusters}
+              selectedDistrict={selectedDistrict}
+              onSelectDistrict={onChangeDistrict}
+              onSelectCluster={onSelectCluster}
+              heightClass="h-[340px]"
+            />
+          </Suspense>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             <section className="civic-surface rounded-2xl p-6 lg:col-span-5">
@@ -203,8 +229,18 @@ export const GeoHotspotsPage: React.FC<GeoHotspotsPageProps> = ({
                     return (
                       <g
                         key={d.district}
+                        tabIndex={0}
+                        role="button"
+                        aria-pressed={isSelected}
+                        aria-label={`${d.district} district: ${d.repeat_pct}% repeat rate across ${d.total_grievances} grievances`}
                         onClick={() => onChangeDistrict(isSelected ? 'ALL' : d.district)}
-                        className="cursor-pointer"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onChangeDistrict(isSelected ? 'ALL' : d.district);
+                          }
+                        }}
+                        className="cursor-pointer focus-visible:outline-none"
                       >
                         <path
                           d={pos.path}
@@ -234,9 +270,14 @@ export const GeoHotspotsPage: React.FC<GeoHotspotsPageProps> = ({
                     return (
                       <g
                         key={`${b.district}-${b.block}`}
+                        tabIndex={0}
+                        role="button"
+                        aria-label={`${b.block} block (${b.district}): ${b.repeat_grievances} of ${b.total_grievances} repeat grievances (${b.repeat_pct}%)`}
                         onMouseEnter={() => setHoveredBlock(b.block)}
                         onMouseLeave={() => setHoveredBlock(null)}
-                        className="cursor-pointer"
+                        onFocus={() => setHoveredBlock(b.block)}
+                        onBlur={() => setHoveredBlock(null)}
+                        className="cursor-pointer focus-visible:outline-none"
                       >
                         <circle cx={cx} cy={cy} r={radius} fill={color} fillOpacity={0.85} stroke="#08172B" strokeWidth={1.5} />
                         <text x={cx} y={cy + radius + 10} textAnchor="middle" className="fill-slate-200 text-[9px] font-medium">

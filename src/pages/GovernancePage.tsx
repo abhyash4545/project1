@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { ShieldCheck, Lock, UserPlus } from 'lucide-react';
+import { ShieldCheck, Lock, UserPlus, ShieldAlert } from 'lucide-react';
 import { apiFetch, ApiError } from '../lib/api';
+import { CybersecurityAuditDashboard } from '../components/CybersecurityAuditDashboard';
 import type { AuditLogEntry, OverviewResponse, SessionUser, UserRole } from '../types';
 
 interface GovernancePageProps {
@@ -24,6 +25,7 @@ export const GovernancePage: React.FC<GovernancePageProps> = ({
   user,
   onRequireAuth,
 }) => {
+  const [activeTab, setActiveTab] = useState<'governance' | 'cybersecurity'>('governance');
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
   const [eventFilter, setEventFilter] = useState('ALL');
   const [loadingLogs, setLoadingLogs] = useState(false);
@@ -92,14 +94,65 @@ export const GovernancePage: React.FC<GovernancePageProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Pilot Success Measures */}
-      <section className="civic-surface rounded-2xl p-6">
-        <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-          Pilot Success Measures &amp; Evaluation Rubric
-        </h2>
-        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          8–12 week shadow-mode trial benchmarks for Public Health Engineering (4 Districts)
-        </p>
+      {/* Governance & Security Sub-Navigation */}
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 dark:border-white/10 pb-4">
+        <div>
+          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+            Governance, Compliance &amp; Cybersecurity
+          </h1>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            Madhya Pradesh CM Helpline 181 AI Grievance Management System · Security Posture &amp; Audit Trail
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-[#06110e] p-1" role="tablist" aria-label="Governance view selector">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'governance'}
+            onClick={() => setActiveTab('governance')}
+            className={`flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === 'governance'
+                ? 'bg-[#1F7A4D] text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Pilot Governance &amp; Trail</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'cybersecurity'}
+            onClick={() => setActiveTab('cybersecurity')}
+            className={`flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+              activeTab === 'cybersecurity'
+                ? 'bg-[#1F7A4D] text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <ShieldAlert className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
+            <span>Cybersecurity &amp; OWASP Audit</span>
+            <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-mono text-[10px] text-emerald-800 dark:text-emerald-300">
+              96.0
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {activeTab === 'cybersecurity' ? (
+        <CybersecurityAuditDashboard />
+      ) : (
+        <>
+          {/* Pilot Success Measures */}
+          <section className="civic-surface rounded-2xl p-6">
+            <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+              Pilot Success Measures &amp; Evaluation Rubric
+            </h2>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              8–12 week shadow-mode trial benchmarks for Public Health Engineering (4 Districts)
+            </p>
 
         <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
           <div className="rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/[0.03] p-4">
@@ -179,11 +232,12 @@ export const GovernancePage: React.FC<GovernancePageProps> = ({
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">Governance &amp; Model Audit Log</h2>
 
           {isAuthenticatedOfficer && (
-            <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-[#06110e] p-1">
+            <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-[#06110e] p-1" role="group" aria-label="Filter audit events by type">
               {(['ALL', 'pii_redaction', 'ai_inference', 'officer_feedback', 'intervention_update'] as const).map((ev) => (
                 <button
                   key={ev}
                   type="button"
+                  aria-pressed={eventFilter === ev}
                   onClick={() => setEventFilter(ev)}
                   className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                     eventFilter === ev
@@ -272,25 +326,28 @@ export const GovernancePage: React.FC<GovernancePageProps> = ({
           <form onSubmit={handleProvisionUser} className="grid grid-cols-1 gap-3 sm:grid-cols-6">
             <input
               type="text"
+              aria-label="Officer Name"
               required
               minLength={2}
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder="Officer Name"
-              className="rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
+              className="rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm text-slate-900 dark:text-white placeholder:text-slate-500 focus:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500 focus:outline-none"
             />
             <input
               type="email"
+              aria-label="Official Officer Email"
               required
               value={newEmail}
               onChange={(e) => setNewEmail(e.target.value)}
               placeholder="officer@mp.gov.in"
-              className="rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
+              className="rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm text-slate-900 dark:text-white placeholder:text-slate-500 focus:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500 focus:outline-none"
             />
             <select
+              aria-label="Officer Role"
               value={newRole}
               onChange={(e) => setNewRole(e.target.value as UserRole)}
-              className="rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-emerald-500 focus:outline-none"
+              className="rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500 focus:outline-none"
             >
               <option value="district_officer">District Officer</option>
               <option value="dept_nodal">Dept Nodal</option>
@@ -298,10 +355,11 @@ export const GovernancePage: React.FC<GovernancePageProps> = ({
               <option value="psmd_admin">PSMD Admin</option>
             </select>
             <select
+              aria-label="Assigned Pilot District"
               disabled={newRole !== 'district_officer'}
               value={newDistrict}
               onChange={(e) => setNewDistrict(e.target.value)}
-              className="rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm text-slate-900 dark:text-white disabled:opacity-40 focus:border-emerald-500 focus:outline-none"
+              className="rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm text-slate-900 dark:text-white disabled:opacity-40 focus:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500 focus:outline-none"
             >
               <option value="Sehore">Sehore</option>
               <option value="Vidisha">Vidisha</option>
@@ -310,12 +368,13 @@ export const GovernancePage: React.FC<GovernancePageProps> = ({
             </select>
             <input
               type="password"
+              aria-label="Initial Officer Password"
               required
               minLength={8}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               placeholder="Password (8+ chars)"
-              className="rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:border-emerald-500 focus:outline-none"
+              className="rounded-xl border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#0e221e] px-3 py-2 text-sm text-slate-900 dark:text-white placeholder:text-slate-500 focus:border-emerald-500 focus-visible:ring-2 focus-visible:ring-emerald-500 focus:outline-none"
             />
             <button
               type="submit"
@@ -343,6 +402,8 @@ export const GovernancePage: React.FC<GovernancePageProps> = ({
             ))}
           </div>
         </section>
+      )}
+        </>
       )}
     </div>
   );

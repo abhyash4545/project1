@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { motion, MotionConfig } from 'motion/react';
 import {
   Activity,
@@ -23,13 +23,10 @@ import {
 } from 'lucide-react';
 import { AuthModal } from './components/AuthModal';
 import { GrievanceAnalyzerDrawer } from './components/GrievanceAnalyzerDrawer';
+import { PILOT_DISTRICTS, PILOT_DISTRICT_NAMES } from './data/mpDistricts';
 import { apiFetch, ApiError, setAuthToken } from './lib/api';
-import { CitizenPortalPage, type CitizenPortalSubTab } from './pages/CitizenPortalPage';
-import { GeoHotspotsPage } from './pages/GeoHotspotsPage';
-import { GovernancePage } from './pages/GovernancePage';
-import { InterventionsPage } from './pages/InterventionsPage';
+import type { CitizenPortalSubTab } from './pages/CitizenPortalPage';
 import { OverviewPage } from './pages/OverviewPage';
-import { RootCausesPage } from './pages/RootCausesPage';
 import type {
   AuthStatusResponse,
   CitizenGrievanceRecord,
@@ -37,9 +34,23 @@ import type {
   SessionUser,
 } from './types';
 
-type ActiveTab = 'overview' | 'citizen' | 'geo' | 'root-causes' | 'interventions' | 'governance';
+const CitizenPortalPage = lazy(() =>
+  import('./pages/CitizenPortalPage').then((m) => ({ default: m.CitizenPortalPage })),
+);
+const GeoHotspotsPage = lazy(() =>
+  import('./pages/GeoHotspotsPage').then((m) => ({ default: m.GeoHotspotsPage })),
+);
+const GovernancePage = lazy(() =>
+  import('./pages/GovernancePage').then((m) => ({ default: m.GovernancePage })),
+);
+const InterventionsPage = lazy(() =>
+  import('./pages/InterventionsPage').then((m) => ({ default: m.InterventionsPage })),
+);
+const RootCausesPage = lazy(() =>
+  import('./pages/RootCausesPage').then((m) => ({ default: m.RootCausesPage })),
+);
 
-const PILOT_DISTRICTS = ['ALL', 'Sehore', 'Vidisha', 'Raisen', 'Bhopal Rural'] as const;
+type ActiveTab = 'overview' | 'citizen' | 'geo' | 'root-causes' | 'interventions' | 'governance';
 
 const TOP_NAV_ITEMS: Array<{ id: ActiveTab; label: string; labelHi: string; icon: React.FC<{ className?: string }> }> = [
   { id: 'overview', label: 'Dashboard', labelHi: 'डैशबोर्ड', icon: Activity },
@@ -96,7 +107,7 @@ export default function App() {
     setLoadingOverview(true);
     setOverviewError(null);
     try {
-      const pilotSet = new Set<string>(['Sehore', 'Vidisha', 'Raisen', 'Bhopal Rural']);
+      const pilotSet = new Set<string>(PILOT_DISTRICT_NAMES);
       const q =
         selectedDistrict !== 'ALL' && pilotSet.has(selectedDistrict)
           ? `?district=${encodeURIComponent(selectedDistrict)}`
@@ -125,8 +136,11 @@ export default function App() {
 
   useEffect(() => {
     void loadOverview();
-    void loadCitizenSubmissions();
   }, [selectedDistrict, refreshTick]);
+
+  useEffect(() => {
+    void loadCitizenSubmissions();
+  }, [refreshTick]);
 
   const handleLogout = async () => {
     if (user?.id !== 'DEMO-GUEST') {
@@ -171,6 +185,12 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div className="min-h-screen bg-[#f4f6fa] dark:bg-[#07111e] text-[#0F294A] dark:text-slate-100 selection:bg-[#EA580C]/25 overflow-x-hidden flex flex-col transition-colors duration-200">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-xl focus:bg-[#EA580C] focus:px-4 focus:py-2 focus:text-xs focus:font-semibold focus:text-white focus:shadow-lg"
+        >
+          Skip to main content
+        </a>
         {/* Ambient Navy & Saffron Radial Glow (Dark Mode) */}
         <div className="pointer-events-none fixed inset-0 z-0 hidden dark:block overflow-hidden" aria-hidden="true">
           <div className="absolute -left-40 -top-40 h-[520px] w-[520px] rounded-full bg-blue-700/15 blur-[130px]" />
@@ -245,6 +265,7 @@ export default function App() {
                   <button
                     key={item.id}
                     type="button"
+                    aria-current={activeTab === item.id ? 'page' : undefined}
                     onClick={() => {
                       setActiveTab(item.id);
                       setMobileNavOpen(false);
@@ -260,6 +281,7 @@ export default function App() {
                 ))}
                 <button
                   type="button"
+                  aria-current={activeTab === 'interventions' ? 'page' : undefined}
                   onClick={() => {
                     setActiveTab('interventions');
                     setMobileNavOpen(false);
@@ -394,10 +416,10 @@ export default function App() {
           <aside className="hidden xl:flex w-64 shrink-0 flex-col justify-between gap-6 civic-surface rounded-2xl p-4 self-start sticky top-22">
             <div className="space-y-5">
               <div>
-                <div className="px-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                <div className="px-2 text-[11px] font-semibold text-slate-600 dark:text-slate-400">
                   MP Grievance Workspace
                 </div>
-                <div className="mt-2 space-y-1">
+                <nav aria-label="Workspace sections" className="mt-2 space-y-1">
                   {TOP_NAV_ITEMS.map((item) => {
                     const Icon = item.icon;
                     const active = activeTab === item.id;
@@ -405,6 +427,7 @@ export default function App() {
                       <button
                         key={item.id}
                         type="button"
+                        aria-current={active ? 'page' : undefined}
                         onClick={() => setActiveTab(item.id)}
                         className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium transition-colors ${
                           active
@@ -412,13 +435,14 @@ export default function App() {
                             : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]'
                         }`}
                       >
-                        <Icon className="h-4 w-4 shrink-0" />
+                        <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
                         <span className="truncate">{language === 'hi' ? item.labelHi : item.label}</span>
                       </button>
                     );
                   })}
                   <button
                     type="button"
+                    aria-current={activeTab === 'interventions' ? 'page' : undefined}
                     onClick={() => setActiveTab('interventions')}
                     className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium transition-colors ${
                       activeTab === 'interventions'
@@ -426,14 +450,14 @@ export default function App() {
                         : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.06]'
                     }`}
                   >
-                    <Wrench className="h-4 w-4 shrink-0" />
+                    <Wrench className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span className="truncate">Interventions</span>
                   </button>
-                </div>
+                </nav>
               </div>
 
               <div className="border-t border-slate-200 dark:border-slate-800 pt-4">
-                <div className="px-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                <div className="px-2 text-[11px] font-semibold text-slate-600 dark:text-slate-400">
                   PHE Pilot District Filter
                 </div>
                 <div className="mt-2 space-y-1">
@@ -445,11 +469,12 @@ export default function App() {
                         key={d}
                         type="button"
                         disabled={disabled}
+                        aria-pressed={active}
                         onClick={() => setSelectedDistrict(d)}
                         className={`flex w-full items-center justify-between rounded-xl px-3 py-1.5 text-left text-xs font-medium transition-colors ${
                           active
                             ? 'bg-[#15803D]/12 text-[#15803D] dark:text-emerald-300 font-semibold'
-                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.05] disabled:opacity-35'
+                            : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.05] disabled:opacity-35'
                         }`}
                       >
                         <span>{d === 'ALL' ? 'All 4 Pilot Districts' : d}</span>
@@ -524,7 +549,7 @@ export default function App() {
           </aside>
 
           {/* Main Content Viewport */}
-          <main className="min-w-0 flex-1">
+          <main id="main-content" tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
             <motion.div
               key={activeTab}
               initial={{ opacity: 0, y: 8 }}
@@ -555,66 +580,75 @@ export default function App() {
                 />
               )}
 
-              {activeTab === 'citizen' && (
-                <CitizenPortalPage
-                  initialSubTab={citizenSubTab}
-                  initialDistrict={citizenInitialDistrict}
-                  initialTrackingId={citizenInitialTrackingId}
-                  user={user}
-                  liveSubmissions={liveSubmissions}
-                  onSubmissionCreated={() => triggerGlobalRefresh()}
-                  onStatusUpdated={() => triggerGlobalRefresh()}
-                  onRequireAuth={() => setAuthModalOpen(true)}
-                />
-              )}
+              <Suspense
+                fallback={
+                  <div className="space-y-4">
+                    <div className="h-32 animate-pulse rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900/40" />
+                    <div className="h-64 animate-pulse rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900/40" />
+                  </div>
+                }
+              >
+                {activeTab === 'citizen' && (
+                  <CitizenPortalPage
+                    initialSubTab={citizenSubTab}
+                    initialDistrict={citizenInitialDistrict}
+                    initialTrackingId={citizenInitialTrackingId}
+                    user={user}
+                    liveSubmissions={liveSubmissions}
+                    onSubmissionCreated={() => triggerGlobalRefresh()}
+                    onStatusUpdated={() => triggerGlobalRefresh()}
+                    onRequireAuth={() => setAuthModalOpen(true)}
+                  />
+                )}
 
-              {activeTab === 'geo' && (
-                <GeoHotspotsPage
-                  selectedDistrict={lockedToDistrict ?? selectedDistrict}
-                  clusters={overview?.topClusters ?? []}
-                  liveSubmissions={liveSubmissions}
-                  onChangeDistrict={(d) => {
-                    if (!lockedToDistrict) setSelectedDistrict(d);
-                  }}
-                  onSelectCluster={handleSelectCluster}
-                  onRegisterInDistrict={(d) => navigateToCitizenRegister(d)}
-                />
-              )}
+                {activeTab === 'geo' && (
+                  <GeoHotspotsPage
+                    selectedDistrict={lockedToDistrict ?? selectedDistrict}
+                    clusters={overview?.topClusters ?? []}
+                    liveSubmissions={liveSubmissions}
+                    onChangeDistrict={(d) => {
+                      if (!lockedToDistrict) setSelectedDistrict(d);
+                    }}
+                    onSelectCluster={handleSelectCluster}
+                    onRegisterInDistrict={(d) => navigateToCitizenRegister(d)}
+                  />
+                )}
 
-              {activeTab === 'root-causes' && (
-                <RootCausesPage
-                  selectedDistrict={lockedToDistrict ?? pilotSafeDistrict}
-                  initialClusterId={focusedClusterId}
-                  user={user}
-                  onRequireAuth={() => setAuthModalOpen(true)}
-                  onOpenAnalyzer={() => setAnalyzerOpen(true)}
-                  onDataMutated={triggerGlobalRefresh}
-                />
-              )}
+                {activeTab === 'root-causes' && (
+                  <RootCausesPage
+                    selectedDistrict={lockedToDistrict ?? pilotSafeDistrict}
+                    initialClusterId={focusedClusterId}
+                    user={user}
+                    onRequireAuth={() => setAuthModalOpen(true)}
+                    onOpenAnalyzer={() => setAnalyzerOpen(true)}
+                    onDataMutated={triggerGlobalRefresh}
+                  />
+                )}
 
-              {activeTab === 'interventions' && (
-                <InterventionsPage
-                  selectedDistrict={lockedToDistrict ?? pilotSafeDistrict}
-                  user={user}
-                  onRequireAuth={() => setAuthModalOpen(true)}
-                  onDataMutated={triggerGlobalRefresh}
-                />
-              )}
+                {activeTab === 'interventions' && (
+                  <InterventionsPage
+                    selectedDistrict={lockedToDistrict ?? pilotSafeDistrict}
+                    user={user}
+                    onRequireAuth={() => setAuthModalOpen(true)}
+                    onDataMutated={triggerGlobalRefresh}
+                  />
+                )}
 
-              {activeTab === 'governance' && (
-                <GovernancePage
-                  overview={overview}
-                  user={user}
-                  onRequireAuth={() => setAuthModalOpen(true)}
-                />
-              )}
+                {activeTab === 'governance' && (
+                  <GovernancePage
+                    overview={overview}
+                    user={user}
+                    onRequireAuth={() => setAuthModalOpen(true)}
+                  />
+                )}
+              </Suspense>
             </motion.div>
           </main>
         </div>
 
         {/* Clean Institutional Footer */}
         <footer className="relative z-10 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#060f1c] py-5">
-          <div className="mx-auto flex max-w-[1440px] flex-col justify-between gap-2 px-4 text-xs text-slate-500 dark:text-slate-400 sm:flex-row sm:items-center sm:px-6 lg:px-8">
+          <div className="mx-auto flex max-w-[1440px] flex-col justify-between gap-2 px-4 text-xs text-slate-600 dark:text-slate-400 sm:flex-row sm:items-center sm:px-6 lg:px-8">
             <span>
               SamadhanLens MP 181 · Independent AI Grievance Management Prototype (55 Districts · 14 Departments)
             </span>
