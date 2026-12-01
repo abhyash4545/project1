@@ -141,4 +141,58 @@ describe('SamadhanLens 181 Frontend UI & Accessibility Component Tests', () => {
       expect(handleSelectDistrict).toHaveBeenCalledWith('Sehore');
     });
   });
+
+  describe('<VoiceRecorderBar /> & <GrievanceMitraChatbot />', () => {
+    it('renders VoiceRecorderBar consent checkbox, waveform, and Start/Retry/Clear buttons', async () => {
+      const { VoiceRecorderBar } = await import('../../src/components/VoiceRecorderBar.tsx');
+      render(
+        <VoiceRecorderBar
+          language="hi"
+          onApplyTranscript={vi.fn()}
+        />,
+      );
+
+      expect(screen.getByLabelText(/Microphone audio waveform/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Start Recording/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Retry/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Clear/i })).toBeInTheDocument();
+    });
+
+    it('opens Grievance Mitra AI chatbot, switches languages, and exposes TTS + voice + GPS controls', async () => {
+      const { GrievanceMitraChatbot } = await import('../../src/components/GrievanceMitraChatbot.tsx');
+      render(
+        <GrievanceMitraChatbot
+          user={null}
+          onRequireAuth={vi.fn()}
+          onAutoFillForm={vi.fn()}
+          onSubmissionCreated={vi.fn()}
+        />,
+      );
+
+      const launcher = screen.getByRole('button', { name: /Open Grievance Mitra AI Assistant/i });
+      fireEvent.click(launcher);
+
+      const dialog = screen.getByRole('dialog', { name: /Grievance Mitra AI Assistant/i });
+      expect(dialog).toBeInTheDocument();
+
+      // Switch to Hindi
+      const hindiBtn = within(dialog).getByRole('button', { name: 'हिंदी' });
+      fireEvent.click(hindiBtn);
+      expect(hindiBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(within(dialog).getAllByText(/शिकायत मित्र एआई/).length).toBeGreaterThanOrEqual(1);
+
+      // TTS playback controls present
+      expect(within(dialog).getByRole('button', { name: /Mute speaker/i })).toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: /Replay last voice response/i })).toBeInTheDocument();
+
+      // Toggle voice mic bar inside chatbot
+      const voiceMicBtn = within(dialog).getByRole('button', { name: /Voice Mic/i });
+      fireEvent.click(voiceMicBtn);
+      expect(within(dialog).getByRole('button', { name: /Start Recording/i })).toBeInTheDocument();
+
+      // Geo-Tag Camera and Live GPS buttons present
+      expect(within(dialog).getByRole('button', { name: /Live GPS/i })).toBeInTheDocument();
+      expect(within(dialog).getByRole('button', { name: /Geo-Tag Camera/i })).toBeInTheDocument();
+    });
+  });
 });

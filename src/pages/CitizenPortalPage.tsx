@@ -1,10 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Camera,
   CheckCircle2,
   Clock,
   FileText,
+  GitBranch,
   Info,
+  MapPin,
+  Mic,
   Paperclip,
   Search,
   Send,
@@ -12,16 +16,24 @@ import {
   Sparkles,
   Upload,
 } from 'lucide-react';
+import { GeoTagCameraModal } from '../components/GeoTagCameraModal';
+import { VoiceRecorderBar } from '../components/VoiceRecorderBar';
 import {
   DEMO_CITIZEN_GRIEVANCES,
   MP_55_DISTRICTS,
   MP_DEPARTMENTS,
 } from '../data/mpDistricts';
 import { apiFetch, ApiError } from '../lib/api';
+import { captureLiveGpsLocation } from '../lib/geoTools';
 import type {
+  ChatbotDraftState,
+  ChatbotLanguage,
   CitizenAiClassification,
   CitizenGrievanceRecord,
   CitizenGrievanceStatus,
+  CitizenRootCauseInsight,
+  GeoLocationCapture,
+  GeoTagPhotoCapture,
   SessionUser,
 } from '../types';
 
@@ -33,6 +45,10 @@ interface CitizenPortalPageProps {
   initialTrackingId?: string;
   user: SessionUser | null;
   liveSubmissions: CitizenGrievanceRecord[];
+  chatbotDraft?: ChatbotDraftState | null;
+  chatbotPhotoPreview?: string | null;
+  chatbotDraftTick?: number;
+  onConsumeChatbotDraft?: () => void;
   onSubmissionCreated: (record: CitizenGrievanceRecord) => void;
   onStatusUpdated: () => void;
   onRequireAuth: () => void;
@@ -71,6 +87,10 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
   initialTrackingId,
   user,
   liveSubmissions,
+  chatbotDraft = null,
+  chatbotPhotoPreview = null,
+  chatbotDraftTick = 0,
+  onConsumeChatbotDraft,
   onSubmissionCreated,
   onStatusUpdated,
   onRequireAuth,
@@ -86,17 +106,27 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
   const [districtSearch, setDistrictSearch] = useState('');
   const [department, setDepartment] = useState<string>(MP_DEPARTMENTS[0].name);
   const [category, setCategory] = useState<string>(MP_DEPARTMENTS[0].categories[0]);
+  const [title, setTitle] = useState('');
+  const [durationText, setDurationText] = useState('');
   const [locationDetails, setLocationDetails] = useState('');
+  const [geoCoords, setGeoCoords] = useState<{ lat: number; lng: number; accuracy?: number } | null>(null);
+  const [locatingGps, setLocatingGps] = useState(false);
   const [description, setDescription] = useState('');
   const [attachmentName, setAttachmentName] = useState<string | undefined>(undefined);
   const [attachmentMime, setAttachmentMime] = useState<
     'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf' | undefined
   >(undefined);
+  const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
+  const [voiceOpen, setVoiceOpen] = useState(false);
+  const [voiceLanguage, setVoiceLanguage] = useState<ChatbotLanguage>('en');
+  const [cameraModalOpen, setCameraModalOpen] = useState(false);
+  const [autoFilledNotice, setAutoFilledNotice] = useState(false);
 
   const [classifying, setClassifying] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [aiPreview, setAiPreview] = useState<CitizenAiClassification | null>(null);
+  const [rootCauseInsight, setRootCauseInsight] = useState<CitizenRootCauseInsight | null>(null);
   const [submittedRecord, setSubmittedRecord] = useState<CitizenGrievanceRecord | null>(null);
 
   // Tracking State
@@ -130,6 +160,38 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
     }
   }, [initialTrackingId]);
 
+  useEffect(() => {
+    if (!chatbotDraft || chatbotDraftTick === 0) return;
+
+    if (chatbotDraft.citizenName) setCitizenName(chatbotDraft.citizenName);
+    if (chatbotDraft.mobileNumber) setMobileNumber(chatbotDraft.mobileNumber);
+    if (chatbotDraft.district && MP_55_DISTRICTS.some((d) => d.nameEn === chatbotDraft.district)) {
+      setDistrict(chatbotDraft.district);
+    }
+    if (chatbotDraft.department && MP_DEPARTMENTS.some((d) => d.name === chatbotDraft.department)) {
+      setDepartment(chatbotDraft.department);
+    }
+    if (chatbotDraft.category) setCategory(chatbotDraft.category);
+    if (chatbotDraft.title) setTitle(chatbotDraft.title);
+    if (chatbotDraft.durationText) setDurationText(chatbotDraft.durationText);
+    if (chatbotDraft.locationDetails) setLocationDetails(chatbotDraft.locationDetails);
+    if (chatbotDraft.description) setDescription(chatbotDraft.description);
+    if (typeof chatbotDraft.geoLat === 'number' && typeof chatbotDraft.geoLng === 'number') {
+      setGeoCoords({
+        lat: chatbotDraft.geoLat,
+        lng: chatbotDraft.geoLng,
+        accuracy: chatbotDraft.geoAccuracy,
+      });
+    }
+    if (chatbotDraft.attachmentName) setAttachmentName(chatbotDraft.attachmentName);
+    if (chatbotDraft.attachmentMime) setAttachmentMime(chatbotDraft.attachmentMime);
+    if (chatbotPhotoPreview) setPhotoPreviewUrl(chatbotPhotoPreview);
+
+    setSubTab('register');
+    setAutoFilledNotice(true);
+    onConsumeChatbotDraft?.();
+  }, [chatbotDraft, chatbotDraftTick, chatbotPhotoPreview, onConsumeChatbotDraft]);
+
   const matchingDistrictOptions = useMemo(() => {
     const q = districtSearch.trim().toLowerCase();
     if (!q) return MP_55_DISTRICTS;
@@ -159,6 +221,7 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
     if (!file) {
       setAttachmentName(undefined);
       setAttachmentMime(undefined);
+      setPhotoPreviewUrl(null);
       return;
     }
     const allowed: Array<'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf'> = [
@@ -180,6 +243,50 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
     setFormError(null);
     setAttachmentName(file.name.slice(0, 100));
     setAttachmentMime(file.type as (typeof allowed)[number]);
+    if (file.type.startsWith('image/')) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') setPhotoPreviewUrl(reader.result);
+      };
+      reader.readAsDataURL(file);
+    } else {
+      setPhotoPreviewUrl(null);
+    }
+  };
+
+  const handleCaptureGps = async () => {
+    setLocatingGps(true);
+    setFormError(null);
+    try {
+      const gps: GeoLocationCapture = await captureLiveGpsLocation();
+      setGeoCoords({ lat: gps.lat, lng: gps.lng, accuracy: gps.accuracy });
+      if (MP_55_DISTRICTS.some((d) => d.nameEn === gps.nearestDistrict)) {
+        setDistrict(gps.nearestDistrict);
+      }
+      if (!locationDetails.trim()) {
+        setLocationDetails(`GPS ${gps.lat.toFixed(4)}°N, ${gps.lng.toFixed(4)}°E (${gps.nearestDistrict})`);
+      }
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to fetch GPS location.');
+    } finally {
+      setLocatingGps(false);
+    }
+  };
+
+  const handleAttachGeoTagPhoto = (photo: GeoTagPhotoCapture, gps?: GeoLocationCapture | null) => {
+    setAttachmentName(photo.fileName);
+    setAttachmentMime(photo.mimeType);
+    setPhotoPreviewUrl(photo.previewUrl);
+    if (typeof photo.geoLat === 'number' && typeof photo.geoLng === 'number') {
+      setGeoCoords({
+        lat: photo.geoLat,
+        lng: photo.geoLng,
+        accuracy: photo.geoAccuracy ?? undefined,
+      });
+    }
+    if (gps && MP_55_DISTRICTS.some((d) => d.nameEn === gps.nearestDistrict)) {
+      setDistrict(gps.nearestDistrict);
+    }
   };
 
   const handleRunAiClassify = async () => {
@@ -217,6 +324,7 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
       const res = await apiFetch<{
         grievance: CitizenGrievanceRecord;
         classification: CitizenAiClassification;
+        rootCauseInsight?: CitizenRootCauseInsight;
       }>('/grievances/register', {
         method: 'POST',
         body: JSON.stringify({
@@ -225,16 +333,24 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
           district,
           department,
           category,
+          title: title.trim() || undefined,
+          durationText: durationText.trim() || undefined,
           locationDetails,
+          geoLat: geoCoords?.lat,
+          geoLng: geoCoords?.lng,
+          geoAccuracy: geoCoords?.accuracy,
           description,
           attachmentName,
           attachmentMime,
+          sourceChannel: 'web_form',
         }),
       });
       setSubmittedRecord(res.grievance);
       setAiPreview(res.classification);
+      setRootCauseInsight(res.rootCauseInsight ?? null);
       setTrackedRecord(res.grievance);
       setTrackInput(res.grievance.trackingId);
+      setAutoFilledNotice(false);
       onSubmissionCreated(res.grievance);
     } catch (err) {
       if (err instanceof ApiError) {
@@ -410,6 +526,21 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
               ))}
             </div>
 
+            {autoFilledNotice && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-[#15803D]/40 bg-emerald-50 dark:bg-emerald-950/30 px-4 py-2.5 text-xs text-[#15803D] dark:text-emerald-200">
+                <span>
+                  Auto-filled from <strong>Grievance Mitra AI</strong>. Please review all fields and click Submit Grievance to register.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAutoFilledNotice(false)}
+                  className="text-[11px] font-semibold underline shrink-0"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
             {formError && (
               <div className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs text-red-700 dark:text-red-200" role="alert">
                 {formError}
@@ -525,10 +656,53 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
               </div>
             </div>
 
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="cg-title" className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-200">
+                  Complaint Title (Optional)
+                </label>
+                <input
+                  id="cg-title"
+                  type="text"
+                  maxLength={140}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="e.g., Broken Handpump in Ward 4"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1E35] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#0F294A] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="cg-duration" className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-200">
+                  Problem Duration (Optional)
+                </label>
+                <input
+                  id="cg-duration"
+                  type="text"
+                  maxLength={80}
+                  value={durationText}
+                  onChange={(e) => setDurationText(e.target.value)}
+                  placeholder="e.g., 8 days / 2 weeks"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1E35] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#0F294A] focus:outline-none"
+                />
+              </div>
+            </div>
+
             <div>
-              <label htmlFor="cg-loc" className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-200">
-                Location Details (Ward / Block / Gram Panchayat / Landmark) *
-              </label>
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="cg-loc" className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                  Location Details (Ward / Block / Gram Panchayat / Landmark) *
+                </label>
+                <button
+                  type="button"
+                  disabled={locatingGps}
+                  onClick={() => void handleCaptureGps()}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#15803D] dark:text-emerald-300 hover:underline disabled:opacity-50"
+                >
+                  <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{locatingGps ? 'Capturing GPS...' : 'Use Live GPS Location'}</span>
+                </button>
+              </div>
               <input
                 id="cg-loc"
                 type="text"
@@ -539,23 +713,77 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
                 placeholder="e.g., Ward 14, Near Govt High School, Amarpatan Block"
                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D1E35] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#0F294A] focus:outline-none"
               />
+              {geoCoords && (
+                <div className="mt-1.5 font-mono text-[11px] text-[#15803D] dark:text-emerald-300 tabular-nums">
+                  GPS Locked: {geoCoords.lat.toFixed(5)}°N, {geoCoords.lng.toFixed(5)}°E
+                  {typeof geoCoords.accuracy === 'number' ? ` (±${Math.round(geoCoords.accuracy)}m)` : ''}
+                </div>
+              )}
             </div>
 
             <div>
-              <div className="mb-1 flex items-center justify-between gap-2">
+              <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
                 <label htmlFor="cg-desc" className="text-xs font-medium text-slate-700 dark:text-slate-200">
                   Problem Description (Hindi / Hinglish / English) *
                 </label>
-                <button
-                  type="button"
-                  onClick={() => void handleRunAiClassify()}
-                  disabled={classifying}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EA580C] dark:text-amber-300 hover:underline disabled:opacity-50"
-                >
-                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{classifying ? 'Analyzing...' : 'AI Suggest Dept & Priority'}</span>
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    aria-pressed={voiceOpen}
+                    onClick={() => setVoiceOpen((v) => !v)}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F294A] dark:text-sky-300 hover:underline"
+                  >
+                    <Mic className="h-3.5 w-3.5 text-[#EA580C]" aria-hidden="true" />
+                    <span>{voiceOpen ? 'Hide Voice Mic' : 'Voice Input (Mic)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleRunAiClassify()}
+                    disabled={classifying}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EA580C] dark:text-amber-300 hover:underline disabled:opacity-50"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>{classifying ? 'Analyzing...' : 'AI Suggest Dept & Priority'}</span>
+                  </button>
+                </div>
               </div>
+
+              {voiceOpen && (
+                <div className="mb-2.5 space-y-2">
+                  <div className="flex items-center justify-end gap-1.5 text-[11px]">
+                    <span className="text-slate-500 dark:text-slate-400">Speech Language:</span>
+                    {(
+                      [
+                        { id: 'en', label: 'English' },
+                        { id: 'hi', label: 'हिंदी' },
+                        { id: 'hinglish', label: 'Hinglish' },
+                      ] as const
+                    ).map((langOpt) => (
+                      <button
+                        key={langOpt.id}
+                        type="button"
+                        aria-pressed={voiceLanguage === langOpt.id}
+                        onClick={() => setVoiceLanguage(langOpt.id)}
+                        className={`rounded-md px-2 py-0.5 font-medium ${
+                          voiceLanguage === langOpt.id
+                            ? 'bg-[#0F294A] text-white dark:bg-[#EA580C]'
+                            : 'border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {langOpt.label}
+                      </button>
+                    ))}
+                  </div>
+                  <VoiceRecorderBar
+                    language={voiceLanguage}
+                    applyButtonLabel="Insert into Description"
+                    onApplyTranscript={(spoken) => {
+                      setDescription((prev) => (prev.trim() ? `${prev.trim()} ${spoken}` : spoken));
+                    }}
+                  />
+                </div>
+              )}
+
               <textarea
                 id="cg-desc"
                 rows={4}
@@ -568,28 +796,47 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
               />
             </div>
 
-            {/* Optional Image / Document Upload Metadata */}
-            <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-white/[0.02] p-3.5">
-              <label htmlFor="cg-file" className="flex cursor-pointer items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-300">
-                  <Upload className="h-4 w-4 text-[#0F294A] dark:text-amber-300" aria-hidden="true" />
-                  <span>
-                    {attachmentName
-                      ? `Attached: ${attachmentName}`
-                      : 'Optional supporting photo or PDF notice (JPG, PNG, WEBP, PDF)'}
+            {/* Optional Image / Geo-Tag Camera / Document Upload */}
+            <div className="space-y-2.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/70 dark:bg-white/[0.02] p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="cg-file" className="flex flex-1 cursor-pointer items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 text-xs text-slate-600 dark:text-slate-300">
+                    <Upload className="h-4 w-4 text-[#0F294A] dark:text-amber-300" aria-hidden="true" />
+                    <span>
+                      {attachmentName
+                        ? `Attached: ${attachmentName}`
+                        : 'Optional photo or PDF evidence (JPG, PNG, WEBP, PDF)'}
+                    </span>
+                  </div>
+                  <span className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1E35] px-3 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 whitespace-nowrap shrink-0">
+                    Browse
                   </span>
-                </div>
-                <span className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#0D1E35] px-3 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200">
-                  Browse
-                </span>
-                <input
-                  id="cg-file"
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,application/pdf"
-                  onChange={handleFileChange}
-                  className="sr-only"
+                  <input
+                    id="cg-file"
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,application/pdf"
+                    onChange={handleFileChange}
+                    className="sr-only"
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => setCameraModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F294A] dark:bg-[#EA580C] px-3 py-1.5 text-[11px] font-semibold text-white hover:opacity-90 whitespace-nowrap shrink-0"
+                >
+                  <Camera className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Geo-Tag Camera</span>
+                </button>
+              </div>
+
+              {photoPreviewUrl && (
+                <img
+                  src={photoPreviewUrl}
+                  alt="Geo-tagged grievance attachment preview"
+                  className="h-32 w-full rounded-lg border border-slate-200 dark:border-slate-700 object-cover"
                 />
-              </label>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-800 pt-4">
@@ -719,6 +966,21 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
                 </span>
               </div>
             </section>
+
+            {rootCauseInsight && (
+              <section className="civic-surface rounded-2xl p-5 space-y-2.5 text-xs">
+                <div className="flex items-center gap-2 font-semibold text-[#0F294A] dark:text-white">
+                  <GitBranch className="h-4 w-4 text-[#EA580C]" aria-hidden="true" />
+                  <span>Root-Cause Intelligence Engine Signal</span>
+                </div>
+                <p className="text-slate-700 dark:text-slate-200 leading-relaxed">
+                  {rootCauseInsight.likelyRootCause}
+                </p>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {rootCauseInsight.geographicalProximityNote}
+                </div>
+              </section>
+            )}
           </div>
         </div>
       )}
@@ -1081,6 +1343,14 @@ export const CitizenPortalPage: React.FC<CitizenPortalPageProps> = ({
           )}
         </section>
       )}
+      <GeoTagCameraModal
+        isOpen={cameraModalOpen}
+        district={district}
+        locationDetails={locationDetails}
+        initialCoords={geoCoords}
+        onClose={() => setCameraModalOpen(false)}
+        onAttachPhoto={handleAttachGeoTagPhoto}
+      />
     </div>
   );
 };

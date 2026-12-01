@@ -219,7 +219,12 @@ export interface CitizenGrievanceRecord {
   district: string;
   department: string;
   category: string;
+  title?: string | null;
+  durationText?: string | null;
   locationDetails: string;
+  geoLat?: number | null;
+  geoLng?: number | null;
+  geoAccuracy?: number | null;
   redactedDescription: string;
   piiRedactedCount: number;
   urgency: GrievanceUrgency;
@@ -233,10 +238,89 @@ export interface CitizenGrievanceRecord {
   modelName: string;
   attachmentName: string | null;
   attachmentMime: string | null;
+  sourceChannel?: string;
+  rootCauseClusterId?: string | null;
+  rootCauseNote?: string | null;
   timeline: CitizenTimelineStep[];
   createdAt: string;
   updatedAt: string;
   advisoryDisclaimer: string;
   isDemoData?: boolean;
 }
+
+export type ChatbotLanguage = 'hi' | 'en' | 'hinglish';
+
+export interface CitizenRootCauseInsight {
+  similarCount: number;
+  nearbyCount: number;
+  matchedTrackingIds: string[];
+  matchedClusterId: string | null;
+  matchedClusterTitle: string | null;
+  recurringIssueDetected: boolean;
+  likelyRootCause: string;
+  geographicalProximityNote: string;
+}
+
+export interface ChatbotDraftState {
+  title?: string;
+  description?: string;
+  department?: string;
+  category?: string;
+  district?: string;
+  locationDetails?: string;
+  durationText?: string;
+  urgency?: GrievanceUrgency;
+  citizenName?: string;
+  mobileNumber?: string;
+  geoLat?: number;
+  geoLng?: number;
+  geoAccuracy?: number;
+  attachmentName?: string;
+  attachmentMime?: 'image/jpeg' | 'image/png' | 'image/webp' | 'application/pdf';
+}
+
+export interface ChatbotTrackedSummary {
+  trackingId: string;
+  status: CitizenGrievanceStatus;
+  district: string;
+  department: string;
+  category: string;
+  updatedAt: string;
+}
+
+export interface ChatbotMessageResponse {
+  replyText: string;
+  detectedLanguage: ChatbotLanguage;
+  stage: 'collecting' | 'ready_for_confirmation' | 'tracking_lookup' | 'general_help';
+  draft: ChatbotDraftState;
+  missingFields: string[];
+  readyForConfirmation: boolean;
+  piiRedactedCount: number;
+  redactedUserMessage: string;
+  rootCauseInsight: CitizenRootCauseInsight | null;
+  trackedGrievance: ChatbotTrackedSummary | null;
+  requiresAuthForTracking: boolean;
+  modelName: string;
+  guardrailPassed: boolean;
+}
+
+export interface GeoLocationCapture {
+  lat: number;
+  lng: number;
+  accuracy: number;
+  nearestDistrict: string;
+  distanceKm: number;
+  capturedAt: string;
+}
+
+export interface GeoTagPhotoCapture {
+  fileName: string;
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  previewUrl: string;
+  geoLat: number | null;
+  geoLng: number | null;
+  geoAccuracy: number | null;
+  capturedAt: string;
+}
+
 

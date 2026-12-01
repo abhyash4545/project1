@@ -460,4 +460,125 @@ describe('SamadhanLens 181 End-to-End API & Security Integration Tests', () => {
       expect(patchJson.intervention.current_repeat_rate).toBe(38.5);
     });
   });
+
+  describe('Grievance Mitra AI Chatbot, Consented Voice STT & Root-Cause Intake', () => {
+    let voiceTrackingId = '';
+
+    it('registers a citizen grievance with GPS coordinates, title, duration, and root-cause signal', async () => {
+      const res = await fetch(`${baseUrl}/api/grievances/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          citizenName: 'Sunita Patel',
+          mobileNumber: '9826054321',
+          district: 'Sehore',
+          department: 'Water Supply',
+          category: 'Handpump Repair',
+          title: 'Repeated Handpump Failure in Ward 4',
+          durationText: '9 days',
+          locationDetails: 'Ward 4, Nasrullaganj Block',
+          geoLat: 22.7125,
+          geoLng: 77.2698,
+          geoAccuracy: 18,
+          description: 'Handpump cylinder failed again since 9 days in Ward 4 Nasrullaganj.',
+          attachmentName: 'geotag_handpump.jpg',
+          attachmentMime: 'image/jpeg',
+          sourceChannel: 'chatbot_voice',
+        }),
+      });
+      expect(res.status).toBe(201);
+      const json = await res.json();
+      expect(json.grievance.trackingId).toMatch(/^MP181-\d{4}-[A-Z0-9]{6}$/);
+      voiceTrackingId = json.grievance.trackingId;
+      expect(json.grievance.title).toBe('Repeated Handpump Failure in Ward 4');
+      expect(json.grievance.durationText).toBe('9 days');
+      expect(json.grievance.geoLat).toBe(22.7125);
+      expect(json.grievance.sourceChannel).toBe('chatbot_voice');
+      expect(json.rootCauseInsight).toBeTruthy();
+      expect(typeof json.rootCauseInsight.likelyRootCause).toBe('string');
+    });
+
+    it('extracts structured complaint details across multilingual turns and masks PII', async () => {
+      const turn1 = await fetch(`${baseUrl}/api/chatbot/message`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message:
+            'Handpump broken since 10 days in Ward 4, Nasrullaganj, Sehore. My name is Rajesh Verma, mobile 9826099887.',
+          language: 'en',
+          history: [],
+          draft: {},
+        }),
+      });
+      expect(turn1.status).toBe(200);
+      const json1 = await turn1.json();
+      expect(json1.piiRedactedCount).toBeGreaterThanOrEqual(1);
+      expect(json1.redactedUserMessage).not.toContain('9826099887');
+      expect(json1.draft.district).toBe('Sehore');
+      expect(json1.draft.department).toBe('Water Supply');
+      expect(json1.draft.durationText).toMatch(/10\s*days/i);
+      expect(json1.draft.mobileNumber).toBe('9826099887');
+      expect(json1.guardrailPassed).toBe(true);
+    });
+
+    it('gates chatbot tracking lookup to authenticated users and reads live status when signed in', async () => {
+      // Unauthenticated request -> must require auth
+      const unauthRes = await fetch(`${baseUrl}/api/chatbot/message`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: `Track status of ${voiceTrackingId}`,
+          language: 'en',
+          history: [],
+          draft: {},
+        }),
+      });
+      expect(unauthRes.status).toBe(200);
+      const unauthJson = await unauthRes.json();
+      expect(unauthJson.requiresAuthForTracking).toBe(true);
+      expect(unauthJson.trackedGrievance).toBeNull();
+
+      // Login as admin and check authenticated chatbot tracking
+      const lRes = await fetch(`${baseUrl}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'psmd.admin@mp.gov.in', password: 'BhopalSecure@2026' }),
+      });
+      const token = (await lRes.json()).token;
+
+      const authRes = await fetch(`${baseUrl}/api/chatbot/message`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          message: `Track status of ${voiceTrackingId}`,
+          language: 'en',
+          history: [],
+          draft: {},
+        }),
+      });
+      expect(authRes.status).toBe(200);
+      const authJson = await authRes.json();
+      expect(authJson.requiresAuthForTracking).toBe(false);
+      expect(authJson.trackedGrievance?.trackingId).toBe(voiceTrackingId);
+      expect(authJson.trackedGrievance?.status).toBe('Submitted');
+      expect(authJson.replyText).toContain(voiceTrackingId);
+    });
+
+    it('rejects public chatbot voice transcription with 403 when consent is false', async () => {
+      const denied = await fetch(`${baseUrl}/api/chatbot/transcribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          audioBase64: 'UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=',
+          mimeType: 'audio/wav',
+          language: 'hi',
+          audioConsentVerified: false,
+        }),
+      });
+      expect(denied.status).toBe(403);
+    });
+  });
 });

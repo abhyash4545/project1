@@ -95,7 +95,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<express
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), payment=(), usb=()');
+    res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=(self), payment=(), usb=()');
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     if (isProd) {
       res.setHeader(
@@ -106,6 +106,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<express
           "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
           "font-src 'self' https://fonts.gstatic.com data:",
           "img-src 'self' data: blob:",
+          "media-src 'self' data: blob:",
           "connect-src 'self'",
           "object-src 'none'",
           "base-uri 'self'",

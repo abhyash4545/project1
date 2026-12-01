@@ -145,7 +145,12 @@ export function initSchema(): void {
       district TEXT NOT NULL,
       department TEXT NOT NULL,
       category TEXT NOT NULL,
+      title TEXT,
+      duration_text TEXT,
       location_details TEXT NOT NULL,
+      geo_lat REAL,
+      geo_lng REAL,
+      geo_accuracy REAL,
       redacted_description TEXT NOT NULL,
       pii_redacted_count INTEGER NOT NULL DEFAULT 0,
       urgency TEXT NOT NULL CHECK(urgency IN ('low', 'medium', 'high', 'critical')),
@@ -159,6 +164,9 @@ export function initSchema(): void {
       model_name TEXT NOT NULL,
       attachment_name TEXT,
       attachment_mime TEXT,
+      source_channel TEXT NOT NULL DEFAULT 'web_form',
+      root_cause_cluster_id TEXT,
+      root_cause_note TEXT,
       timeline_json TEXT NOT NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -172,6 +180,28 @@ export function initSchema(): void {
     CREATE INDEX IF NOT EXISTS idx_citizen_tracking ON citizen_grievances(tracking_id);
     CREATE INDEX IF NOT EXISTS idx_citizen_district_created ON citizen_grievances(district, created_at DESC);
   `);
+
+  // Idempotent migration for pre-existing local SQLite databases
+  const existingCols = new Set(
+    (db.prepare('PRAGMA table_info(citizen_grievances)').all() as Array<{ name: string }>).map(
+      (col) => col.name,
+    ),
+  );
+  const migrations: Array<[string, string]> = [
+    ['title', 'ALTER TABLE citizen_grievances ADD COLUMN title TEXT'],
+    ['duration_text', 'ALTER TABLE citizen_grievances ADD COLUMN duration_text TEXT'],
+    ['geo_lat', 'ALTER TABLE citizen_grievances ADD COLUMN geo_lat REAL'],
+    ['geo_lng', 'ALTER TABLE citizen_grievances ADD COLUMN geo_lng REAL'],
+    ['geo_accuracy', 'ALTER TABLE citizen_grievances ADD COLUMN geo_accuracy REAL'],
+    ['source_channel', "ALTER TABLE citizen_grievances ADD COLUMN source_channel TEXT NOT NULL DEFAULT 'web_form'"],
+    ['root_cause_cluster_id', 'ALTER TABLE citizen_grievances ADD COLUMN root_cause_cluster_id TEXT'],
+    ['root_cause_note', 'ALTER TABLE citizen_grievances ADD COLUMN root_cause_note TEXT'],
+  ];
+  for (const [colName, ddl] of migrations) {
+    if (!existingCols.has(colName)) {
+      db.exec(ddl);
+    }
+  }
 }
 
 export function runInTransaction<T>(fn: () => T): T {

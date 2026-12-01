@@ -23,12 +23,14 @@ import {
 } from 'lucide-react';
 import { AuthModal } from './components/AuthModal';
 import { GrievanceAnalyzerDrawer } from './components/GrievanceAnalyzerDrawer';
+import { GrievanceMitraChatbot } from './components/GrievanceMitraChatbot';
 import { PILOT_DISTRICTS, PILOT_DISTRICT_NAMES } from './data/mpDistricts';
 import { apiFetch, ApiError, setAuthToken } from './lib/api';
 import type { CitizenPortalSubTab } from './pages/CitizenPortalPage';
 import { OverviewPage } from './pages/OverviewPage';
 import type {
   AuthStatusResponse,
+  ChatbotDraftState,
   CitizenGrievanceRecord,
   OverviewResponse,
   SessionUser,
@@ -86,6 +88,9 @@ export default function App() {
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [liveSubmissions, setLiveSubmissions] = useState<CitizenGrievanceRecord[]>([]);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [chatbotDraft, setChatbotDraft] = useState<ChatbotDraftState | null>(null);
+  const [chatbotPhotoPreview, setChatbotPhotoPreview] = useState<string | null>(null);
+  const [chatbotDraftTick, setChatbotDraftTick] = useState(0);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
@@ -595,6 +600,10 @@ export default function App() {
                     initialTrackingId={citizenInitialTrackingId}
                     user={user}
                     liveSubmissions={liveSubmissions}
+                    chatbotDraft={chatbotDraft}
+                    chatbotPhotoPreview={chatbotPhotoPreview}
+                    chatbotDraftTick={chatbotDraftTick}
+                    onConsumeChatbotDraft={() => setChatbotDraftTick(0)}
                     onSubmissionCreated={() => triggerGlobalRefresh()}
                     onStatusUpdated={() => triggerGlobalRefresh()}
                     onRequireAuth={() => setAuthModalOpen(true)}
@@ -679,6 +688,20 @@ export default function App() {
           user={user}
           onClose={() => setAnalyzerOpen(false)}
           onAnalyzedAndSaved={triggerGlobalRefresh}
+        />
+
+        <GrievanceMitraChatbot
+          user={user}
+          onRequireAuth={() => setAuthModalOpen(true)}
+          onAutoFillForm={(draftData, photoPreview) => {
+            setChatbotDraft(draftData);
+            setChatbotPhotoPreview(photoPreview ?? null);
+            setChatbotDraftTick((t) => t + 1);
+            setCitizenSubTab('register');
+            setActiveTab('citizen');
+          }}
+          onSubmissionCreated={() => triggerGlobalRefresh()}
+          onNavigateTrack={(tid) => navigateToCitizenTrack(tid)}
         />
       </div>
     </MotionConfig>

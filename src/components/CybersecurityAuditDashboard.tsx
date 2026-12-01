@@ -202,7 +202,7 @@ const SECURITY_TEST_CASES: SecurityTestCase[] = [
     score: 96,
     severity: 'MEDIUM',
     evidence: 'server.ts:95–120 & tests/integration/apiAndWorkflows.test.ts:35',
-    explanation: 'Server injects X-Content-Type-Options: nosniff, Referrer-Policy: strict-origin-when-cross-origin, Permissions-Policy (disabling camera, geolocation, payments, usb), and Cross-Origin-Opener-Policy.',
+    explanation: 'Server injects X-Content-Type-Options: nosniff, Referrer-Policy: strict-origin-when-cross-origin, Permissions-Policy (restricting camera, geolocation, microphone to self and disabling payments, usb), and Cross-Origin-Opener-Policy.',
     recommendedFix: 'Audit Permissions-Policy quarterly as new browser security directives emerge.',
   },
   // 14. Content Security Policy

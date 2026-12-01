@@ -22,10 +22,14 @@ import {
 } from './mpCatalog.ts';
 import {
   analyzeGrievanceWithGemini,
+  analyzeRootCauseForCitizenGrievance,
   classifyCitizenGrievanceWithGemini,
+  converseWithGrievanceMitra,
   detectNearDuplicates,
   synthesizeClusterBriefWithGemini,
+  synthesizeSpeechWithGemini,
   transcribeConsentedAudioWithGemini,
+  transcribePublicVoiceWithGemini,
 } from './nlp.ts';
 import { redactGrievancePii } from './pii.ts';
 
@@ -1518,7 +1522,12 @@ function formatCitizenRow(row: Record<string, unknown>) {
     district: String(row.district),
     department: String(row.department),
     category: String(row.category),
+    title: row.title ? String(row.title) : null,
+    durationText: row.duration_text ? String(row.duration_text) : null,
     locationDetails: String(row.location_details),
+    geoLat: typeof row.geo_lat === 'number' ? row.geo_lat : null,
+    geoLng: typeof row.geo_lng === 'number' ? row.geo_lng : null,
+    geoAccuracy: typeof row.geo_accuracy === 'number' ? row.geo_accuracy : null,
     redactedDescription: String(row.redacted_description),
     piiRedactedCount: Number(row.pii_redacted_count ?? 0),
     urgency: String(row.urgency) as 'low' | 'medium' | 'high' | 'critical',
@@ -1532,6 +1541,9 @@ function formatCitizenRow(row: Record<string, unknown>) {
     modelName: String(row.model_name),
     attachmentName: row.attachment_name ? String(row.attachment_name) : null,
     attachmentMime: row.attachment_mime ? String(row.attachment_mime) : null,
+    sourceChannel: row.source_channel ? String(row.source_channel) : 'web_form',
+    rootCauseClusterId: row.root_cause_cluster_id ? String(row.root_cause_cluster_id) : null,
+    rootCauseNote: row.root_cause_note ? String(row.root_cause_note) : null,
     timeline,
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
@@ -1587,12 +1599,18 @@ const registerCitizenGrievanceSchema = z.object({
   district: z.string().trim().min(2).max(60),
   department: z.enum(MP_DEPARTMENTS),
   category: z.string().trim().min(2).max(120),
+  title: z.string().trim().max(140).optional(),
+  durationText: z.string().trim().max(80).optional(),
   locationDetails: z.string().trim().min(3).max(200),
+  geoLat: z.number().min(-90).max(90).optional(),
+  geoLng: z.number().min(-180).max(180).optional(),
+  geoAccuracy: z.number().min(0).max(50000).optional(),
   description: z.string().trim().min(12).max(2500),
   attachmentName: z.string().trim().max(120).optional(),
   attachmentMime: z
     .enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf'])
     .optional(),
+  sourceChannel: z.enum(['web_form', 'chatbot_text', 'chatbot_voice']).optional(),
 });
 
 const citizenRegisterLimitMap = new Map<string, number[]>();
@@ -1623,6 +1641,14 @@ apiRouter.post('/grievances/register', async (req, res) => {
       locationDetails: parsed.data.locationDetails,
     });
 
+    const rootCauseInsight = analyzeRootCauseForCitizenGrievance({
+      redactedDescription: aiResult.redactedDescription,
+      district: parsed.data.district,
+      department: parsed.data.department,
+      geoLat: parsed.data.geoLat ?? null,
+      geoLng: parsed.data.geoLng ?? null,
+    });
+
     const now = new Date().toISOString();
     const id = `CG-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
     const trackingSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
@@ -1633,12 +1659,24 @@ apiRouter.post('/grievances/register', async (req, res) => {
     const safeAttachmentName = parsed.data.attachmentName
       ? parsed.data.attachmentName.replace(/[^\w.\-\s()]/g, '_').slice(0, 100)
       : null;
+    const safeTitle = parsed.data.title
+      ? redactGrievancePii(parsed.data.title).redactedText.slice(0, 140)
+      : null;
+    const safeDuration = parsed.data.durationText
+      ? redactGrievancePii(parsed.data.durationText).redactedText.slice(0, 80)
+      : null;
+    const sourceChannel = parsed.data.sourceChannel ?? 'web_form';
 
     const timeline: CitizenTimelineStep[] = [
       {
         step: 'Submitted',
         timestamp: now,
-        actor: 'Citizen Portal (PII Masked)',
+        actor:
+          sourceChannel === 'chatbot_voice'
+            ? 'Grievance Mitra AI Voice (PII Masked)'
+            : sourceChannel === 'chatbot_text'
+              ? 'Grievance Mitra AI Chat (PII Masked)'
+              : 'Citizen Portal (PII Masked)',
         note: `Complaint registered for ${parsed.data.district} (${parsed.data.locationDetails}). Personal contact masked at ingestion.`,
       },
       {
@@ -1649,14 +1687,25 @@ apiRouter.post('/grievances/register', async (req, res) => {
       },
     ];
 
+    if (rootCauseInsight.recurringIssueDetected) {
+      timeline.push({
+        step: 'Root-Cause Intelligence Signal',
+        timestamp: now,
+        actor: 'Root-Cause Engine',
+        note: `${rootCauseInsight.likelyRootCause} (${rootCauseInsight.geographicalProximityNote})`,
+      });
+    }
+
     db.prepare(
       `INSERT INTO citizen_grievances (
          id, tracking_id, masked_citizen_name, masked_mobile, district, department, category,
-         location_details, redacted_description, pii_redacted_count, urgency, status,
+         title, duration_text, location_details, geo_lat, geo_lng, geo_accuracy,
+         redacted_description, pii_redacted_count, urgency, status,
          ai_department, ai_category, ai_summary_en, ai_summary_hi, suggested_authority,
-         duplicate_flag, model_name, attachment_name, attachment_mime, timeline_json,
+         duplicate_flag, model_name, attachment_name, attachment_mime, source_channel,
+         root_cause_cluster_id, root_cause_note, timeline_json,
          created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Submitted', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Submitted', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       id,
       trackingId,
@@ -1665,7 +1714,12 @@ apiRouter.post('/grievances/register', async (req, res) => {
       parsed.data.district,
       parsed.data.department,
       parsed.data.category,
+      safeTitle,
+      safeDuration,
       parsed.data.locationDetails,
+      parsed.data.geoLat ?? null,
+      parsed.data.geoLng ?? null,
+      parsed.data.geoAccuracy ?? null,
       aiResult.redactedDescription,
       aiResult.piiRedactedCount,
       aiResult.urgency,
@@ -1674,10 +1728,13 @@ apiRouter.post('/grievances/register', async (req, res) => {
       aiResult.summaryEn,
       aiResult.summaryHi,
       aiResult.suggestedAuthority,
-      aiResult.possibleDuplicate ? 1 : 0,
+      aiResult.possibleDuplicate || rootCauseInsight.similarCount > 0 ? 1 : 0,
       aiResult.modelName,
       safeAttachmentName,
       parsed.data.attachmentMime ?? null,
+      sourceChannel,
+      rootCauseInsight.matchedClusterId,
+      rootCauseInsight.likelyRootCause,
       JSON.stringify(timeline),
       now,
       now,
@@ -1688,7 +1745,7 @@ apiRouter.post('/grievances/register', async (req, res) => {
       actor: `citizen:${maskedMobile}`,
       modelName: aiResult.modelName,
       guardrailPassed: aiResult.guardrailPassed,
-      summary: `Registered ${trackingId} for ${parsed.data.district} (${parsed.data.department}) with PII masked.`,
+      summary: `Registered ${trackingId} via ${sourceChannel} for ${parsed.data.district} (${parsed.data.department})${rootCauseInsight.matchedClusterId ? ` · linked signal ${rootCauseInsight.matchedClusterId}` : ''}.`,
     });
 
     const savedRow = db
@@ -1698,6 +1755,7 @@ apiRouter.post('/grievances/register', async (req, res) => {
     res.status(201).json({
       grievance: formatCitizenRow(savedRow),
       classification: aiResult,
+      rootCauseInsight,
     });
   } catch {
     res.status(500).json({ error: 'Unable to register citizen grievance at this time.' });
@@ -1824,4 +1882,160 @@ apiRouter.patch(
     res.json({ grievance: formatCitizenRow(refreshed) });
   },
 );
+
+// --- GRIEVANCE MITRA AI CHATBOT, VOICE STT & TTS ---
+
+const chatbotMessageSchema = z.object({
+  message: z.string().trim().min(1).max(1500),
+  language: z.enum(['hi', 'en', 'hinglish']).default('en'),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'assistant']),
+        text: z.string().max(1500),
+      }),
+    )
+    .max(16)
+    .default([]),
+  draft: z
+    .object({
+      title: z.string().max(140).optional(),
+      description: z.string().max(2500).optional(),
+      department: z.string().max(100).optional(),
+      category: z.string().max(120).optional(),
+      district: z.string().max(60).optional(),
+      locationDetails: z.string().max(200).optional(),
+      durationText: z.string().max(80).optional(),
+      urgency: z.enum(['low', 'medium', 'high', 'critical']).optional(),
+      citizenName: z.string().max(80).optional(),
+      mobileNumber: z.string().max(20).optional(),
+      geoLat: z.number().min(-90).max(90).optional(),
+      geoLng: z.number().min(-180).max(180).optional(),
+      geoAccuracy: z.number().min(0).max(50000).optional(),
+      attachmentName: z.string().max(120).optional(),
+      attachmentMime: z
+        .enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf'])
+        .optional(),
+    })
+    .default({}),
+});
+
+const chatbotLimitMap = new Map<string, number[]>();
+
+apiRouter.post('/chatbot/message', async (req: AuthenticatedRequest, res) => {
+  const clientIp = req.ip || 'unknown';
+  if (!checkSlidingLimit(chatbotLimitMap, clientIp, 30)) {
+    res.status(429).json({ error: 'Chatbot rate limit exceeded. Please wait a moment.' });
+    return;
+  }
+
+  const parsed = chatbotMessageSchema.safeParse(req.body);
+  if (!parsed.success) {
+    handleZodError(res, parsed.error);
+    return;
+  }
+
+  try {
+    const result = await converseWithGrievanceMitra({
+      message: parsed.data.message,
+      language: parsed.data.language,
+      history: parsed.data.history,
+      draft: parsed.data.draft,
+      authenticatedUser: req.user ?? null,
+    });
+
+    if (result.piiRedactedCount > 0) {
+      writeAuditLog({
+        eventType: 'pii_redaction',
+        actor: req.user?.email ?? 'citizen:chatbot',
+        modelName: result.modelName,
+        guardrailPassed: result.guardrailPassed,
+        summary: `Grievance Mitra AI scrubbed ${result.piiRedactedCount} PII token(s) prior to LLM processing.`,
+      });
+    }
+
+    res.json(result);
+  } catch {
+    res.status(500).json({ error: 'Grievance Mitra AI could not process the message right now.' });
+  }
+});
+
+const chatbotTranscribeSchema = z.object({
+  audioBase64: z.string().min(16).max(6_000_000),
+  mimeType: z.enum(['audio/webm', 'audio/mp3', 'audio/mpeg', 'audio/wav', 'audio/ogg']),
+  language: z.enum(['hi', 'en', 'hinglish']).default('en'),
+  audioConsentVerified: z.boolean(),
+});
+
+apiRouter.post('/chatbot/transcribe', async (req: AuthenticatedRequest, res) => {
+  const clientIp = req.ip || 'unknown';
+  if (!checkAiRateLimit(clientIp)) {
+    res.status(429).json({ error: 'Voice transcription rate limit exceeded. Please wait a minute.' });
+    return;
+  }
+
+  const parsed = chatbotTranscribeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    handleZodError(res, parsed.error);
+    return;
+  }
+
+  if (!parsed.data.audioConsentVerified) {
+    res.status(403).json({
+      error: 'Speech-to-text blocked: Citizen explicit audio consent must be verified prior to transcription.',
+    });
+    return;
+  }
+
+  try {
+    const result = await transcribePublicVoiceWithGemini({
+      audioBase64: parsed.data.audioBase64,
+      mimeType: parsed.data.mimeType,
+      language: parsed.data.language,
+    });
+
+    writeAuditLog({
+      eventType: 'ai_inference',
+      actor: req.user?.email ?? 'citizen:voice',
+      modelName: result.modelName,
+      summary: `Consented citizen voice note transcribed (${result.redactionCount} PII tokens masked).`,
+    });
+
+    res.json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Audio transcription failed.';
+    res.status(msg.includes('GEMINI_API_KEY') ? 503 : 502).json({ error: msg });
+  }
+});
+
+const chatbotTtsSchema = z.object({
+  text: z.string().trim().min(1).max(1200),
+  language: z.enum(['hi', 'en', 'hinglish']).default('en'),
+});
+
+apiRouter.post('/chatbot/tts', async (req, res) => {
+  const clientIp = req.ip || 'unknown';
+  if (!checkSlidingLimit(chatbotLimitMap, clientIp, 30)) {
+    res.status(429).json({ error: 'Voice synthesis rate limit exceeded.' });
+    return;
+  }
+
+  const parsed = chatbotTtsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    handleZodError(res, parsed.error);
+    return;
+  }
+
+  try {
+    const result = await synthesizeSpeechWithGemini({
+      text: parsed.data.text,
+      language: parsed.data.language,
+    });
+    res.json(result);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Speech synthesis unavailable.';
+    res.status(msg.includes('GEMINI_API_KEY') ? 503 : 502).json({ error: msg });
+  }
+});
+
 

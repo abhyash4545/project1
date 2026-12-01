@@ -131,3 +131,23 @@ describe('Bilingual Triage & Deterministic Classification', () => {
     expect(sim.guardrailPassed).toBe(true);
   });
 });
+
+import { findNearestMpDistrict, haversineDistanceKm } from '../../src/lib/geoTools.ts';
+
+describe('Geospatial Haversine & Nearest MP District Matcher', () => {
+  it('resolves Bhopal and Indore coordinates to their exact MP districts', () => {
+    const bhopalMatch = findNearestMpDistrict(23.2599, 77.4126);
+    expect(bhopalMatch.district.nameEn).toBe('Bhopal');
+    expect(bhopalMatch.distanceKm).toBeLessThan(5);
+
+    const indoreMatch = findNearestMpDistrict(22.7196, 75.8577);
+    expect(indoreMatch.district.nameEn).toBe('Indore');
+    expect(indoreMatch.distanceKm).toBeLessThan(5);
+  });
+
+  it('computes accurate Haversine distance between Bhopal and Sehore (~35-45 km)', () => {
+    const dist = haversineDistanceKm(23.2599, 77.4126, 23.2032, 77.0844);
+    expect(dist).toBeGreaterThan(25);
+    expect(dist).toBeLessThan(55);
+  });
+});
